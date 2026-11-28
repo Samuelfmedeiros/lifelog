@@ -1,0 +1,85 @@
+---
+title: "The install that worked and the import that did not"
+description: "The package manager reported success, the import passed in the shell, and the service kept dying. The cause was in the flags the process is born with."
+date: 2026-11-28 08:00:00 -03:00
+pubDate: 2026-11-28 10:45:00 -03:00
+project: estudos
+tags: ["estudos", "studies", "python", "dependencies", "debugging", "devops"]
+cover: /covers/estudos-o-install-que-deu-certo-e-o-import-que-nao.webp
+featured: false
+hidden: true
+lang: en
+---
+
+## Three contradictory truths about the same package
+
+The package manager report said the installation had completed. The quick test typed by hand in the terminal said the import worked. And the service, on startup, died on the first external dependency line with `ModuleNotFoundError`.
+
+None of the three statements was a lie. They were just produced by different processes, with different configurations, and I had treated all three as the same measurement. This is the kind of failure that never shows up in the log as a code error: it shows up as an environment error, and it disappears when you restart the terminal in the wrong order.
+
+It happened while installing a parsing library the service uses to read its own configuration files. Green install, green import, red service. I spent a while looking for the problem in the code before accepting the obvious hypothesis: the process that runs is not the process I test.
+
+## What the terminal does not tell you
+
+The detail that settles everything fits in two interpreter startup flags. When a Python process starts in isolated mode, it turns on three behaviours at once, and all three point the same way: trust nothing from outside.
+
+Measured on the host, with the interpreter that runs the services:
+
+```python
+import site, sys
+
+print(sys.flags.isolated)      # 1 in the production process, 0 in the shell
+print(sys.flags.no_user_site)  # 1 when isolated mode is on
+print(site.ENABLE_USER_SITE)   # False in that case, True in the shell
+```
+
+With isolated mode on, the user package directory no longer enters the search path. And it is not only that one: I pointed a path variable at a temporary directory and, inside isolated mode, that directory never showed up in the search path. Isolated mode does not "almost" isolate: it cuts the user directory, the environment variables and the current directory.
+
+## The arithmetic that closes the case
+
+The host has two package trees for the same interpreter, and they are not the same size. I counted the entries in both: 275 in the user tree, 10 in the interpreter's own tree.
+
+That means most of the packages installed that day existed only in the tree the production process never reads. In the plain shell the import found the package in the user tree; in the service, isolated, the search stayed within those 10 packages and found nothing:
+
+```
+ModuleNotFoundError: No module named 'anyio'
+```
+
+The error names a package that is installed, present on disk, working in the shell. The message is correct from the point of view of the process that emitted it: for that process, the name really does not exist.
+
+## Where the flag comes from
+
+The flag was not in my command. It comes from the wrapper that generates the installation's executables: the console script generator creates every entry with a fixed argument list that includes isolated mode, and the bootstrap that runs before the main module strips the Python environment variables before importing anything. It is deliberate: it guarantees the executable runs against the installation it declares, not against the shell of whoever called it.
+
+The side effect is what cost me the time: the same command, typed in the terminal and executed by the service, resolves imports in different trees. And the package manager, with no explicit target, installs exactly into the tree the executable does not read.
+
+## The fix
+
+The answer is not to reinstall harder. It is to install where the process actually looks, stating the target explicitly, and then prove it with the same flags the process uses.
+
+The right target is the interpreter's own package directory, the one that shows up as the last entry in the search path. After installing, the check has to run in a child process with isolated mode on, not in the shell where the installation happened. That is how I confirmed the cure: the library that used to answer "module not found" started importing inside isolated mode.
+
+The test that started counting became a function:
+
+```python
+import subprocess, sys
+
+def imports_in_runtime(package: str) -> bool:
+    """Checks the import with the SAME flags as the production process."""
+    p = subprocess.run(
+        [sys.executable, "-I", "-c", f"import {package}"],
+        capture_output=True,
+        text=True,
+    )
+    return p.returncode == 0
+```
+
+The rule that came out of it is short: an installation is not verified in the shell, it is verified in the runtime. Proving the import without isolated mode gives you a false green. That green is exactly what cost me the morning.
+
+## What changes
+
+The host runs thirteen separate environment workspaces, each with its own package tree. Installing "in Python" means nothing in this arrangement: it means installing into one of thirteen, and it is easy to pick the wrong one. Since that day, every install script I write ends with the isolated check and states which tree was changed, not just that the installation finished.
+
+The second change is diagnostic. `ModuleNotFoundError` on a package that shows up as installed stopped being a mystery and became one of two alternatives: either the tree is different, or the flags are different. Neither of them requires a code change.
+
+The next step is to move the check into the health routine that already runs periodically, so the divergence between trees shows up as an alarm before it shows up as a dead service. One test import per critical dependency, always in isolated mode, costs less than a second.

@@ -1,0 +1,85 @@
+---
+title: "O install que deu certo e o import que não"
+description: "O pip respondeu instalação concluída, o import passou no terminal e o serviço continuou morrendo. A causa estava nos flags com que o processo nasce."
+date: 2026-11-28 08:00:00 -03:00
+pubDate: 2026-11-28 10:45:00 -03:00
+project: estudos
+tags: ["estudos", "studies", "python", "dependencies", "debugging", "devops"]
+cover: /covers/estudos-o-install-que-deu-certo-e-o-import-que-nao.webp
+featured: false
+hidden: true
+lang: pt
+---
+
+## Três verdades contraditórias sobre o mesmo pacote
+
+O relatório do gerenciador de pacotes dizia que a instalação tinha sido concluída. O teste rápido no terminal, digitado à mão, dizia que o import funcionava. E o serviço, ao subir, morria na primeira linha de dependência externa com `ModuleNotFoundError`.
+
+Nenhuma das três informações era mentira. Elas só estavam sendo produzidas por processos diferentes, com configurações diferentes, e eu tinha tratado as três como se fossem a mesma medição. Esse é o tipo de erro que não aparece no log como falha de código: aparece como falha de ambiente, e some quando você reinicia o terminal na ordem errada.
+
+O caso aconteceu ao instalar uma biblioteca de parsing que o serviço usa para ler os próprios arquivos de configuração. Instalação verde, import verde, serviço vermelho. Passei um tempo procurando o problema no código antes de aceitar a hipótese óbvia: o processo que executa não é o processo que eu testo.
+
+## O que o terminal não conta
+
+O detalhe que resolve tudo cabe em duas flags de inicialização do interpretador. Quando um processo Python nasce com a flag de modo isolado, ele liga três comportamentos ao mesmo tempo, e os três apontam na mesma direção: não confie em nada que venha de fora.
+
+Medido no host, com o interpretador que roda os serviços:
+
+```python
+import site, sys
+
+print(sys.flags.isolated)      # 1 no processo de produção, 0 no shell comum
+print(sys.flags.no_user_site)  # 1 quando o modo isolado está ativo
+print(site.ENABLE_USER_SITE)   # False nesse caso, True no shell comum
+```
+
+Com o modo isolado ativo, a pasta de pacotes do usuário deixa de entrar no caminho de busca. Não é só ela: testei apontando uma variável de caminho para um diretório temporário e, dentro do modo isolado, esse diretório não aparece no caminho de busca. O modo isolado não "quase" isola: ele corta a pasta do usuário, as variáveis de ambiente e o diretório corrente.
+
+## A conta que fecha
+
+O host tem duas árvores de pacotes para o mesmo interpretador, e elas não têm o mesmo tamanho. Contei as entradas das duas pastas: 275 na do usuário, 10 na do próprio interpretador.
+
+Isso significa que a maior parte dos pacotes instalados naquele dia existia apenas na árvore que o processo de produção nunca lê. No shell comum o import achou o pacote na árvore do usuário; no serviço, isolado, a busca ficou nos 10 pacotes do prefixo e não encontrou nada:
+
+```
+ModuleNotFoundError: No module named 'anyio'
+```
+
+O erro cita um pacote instalado, presente no disco, funcionando no shell. A mensagem está correta do ponto de vista do processo que a emitiu: para ele, aquele nome realmente não existe.
+
+## Onde a flag entra
+
+A flag não estava no meu comando. Ela vem do invólucro que gera os executáveis da instalação: o gerador de scripts de console cria cada entrada com uma lista fixa de argumentos que inclui o modo isolado, e o bootstrap anterior ao módulo principal remove as variáveis de ambiente de Python antes de importar qualquer coisa. É deliberado: garante que o executável rode contra a instalação que ele mesmo declara, não contra o shell de quem o chamou.
+
+O efeito colateral é o que me custou o tempo: o mesmo comando, digitado no terminal e executado pelo serviço, resolve imports em árvores diferentes. E o gerenciador de pacotes, sem alvo explícito, instala justamente na árvore que o executável não lê.
+
+## A correção
+
+O que resolve o problema não é reinstalar com mais força. É instalar no lugar que o processo enxerga, dizendo o alvo explicitamente, e depois provar com os mesmos flags que o processo usa.
+
+O alvo correto é a pasta de pacotes do próprio interpretador, a que aparece na última entrada do caminho de busca. Depois de instalar, a verificação tem que rodar em um processo filho com o modo isolado ligado, não no shell onde a instalação aconteceu. Foi assim que confirmei a cura: a biblioteca que antes respondia "módulo não encontrado" passou a importar dentro do modo isolado.
+
+O teste que passou a valer virou função:
+
+```python
+import subprocess, sys
+
+def importa_no_runtime(pacote: str) -> bool:
+    """Verifica o import com os MESMOS flags do processo de produção."""
+    p = subprocess.run(
+        [sys.executable, "-I", "-c", f"import {pacote}"],
+        capture_output=True,
+        text=True,
+    )
+    return p.returncode == 0
+```
+
+A regra que saiu disso é curta: instalação não se verifica no shell, se verifica no runtime. Provar o import sem o modo isolado dá verde falso. Foi exatamente esse verde que me fez perder a manhã.
+
+## O que isso muda
+
+O host roda treze espaços de trabalho de ambiente separados, cada um com sua própria árvore de pacotes. Instalar "no Python" não significa nada nesse arranjo: significa instalar em uma das treze, e é fácil acertar a errada. Desde esse dia, todo script de instalação que eu escrevo termina com a verificação isolada e diz qual árvore foi alterada, não apenas que a instalação terminou.
+
+A segunda mudança é de diagnóstico. `ModuleNotFoundError` em um pacote que aparece instalado deixou de ser mistério e virou uma de duas alternativas: ou a árvore é outra, ou os flags são outros. Nenhuma das duas pede mudança de código.
+
+O próximo passo é levar a verificação para a rotina de saúde que já roda periodicamente, para que a divergência entre árvores apareça como alarme antes de aparecer como serviço caído. Um import de teste por dependência crítica, sempre no modo isolado, custa menos de um segundo.
