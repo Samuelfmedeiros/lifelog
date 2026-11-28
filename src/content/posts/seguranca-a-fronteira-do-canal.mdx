@@ -1,0 +1,65 @@
+---
+title: "A fronteira do canal: quando entregar o arquivo no lugar certo é defesa"
+description: "Dois vídeos de um projeto saíram na conversa errada, sem erro e sem alerta. O guard que nasceu disso quase foi anulado pela própria exceção."
+date: 2026-11-28 09:10:00 -03:00
+pubDate: 2026-11-28 12:50:00 -03:00
+project: seguranca
+tags: ["seguranca", "security", "guardrails", "architecture", "monitoring"]
+cover: /covers/seguranca-a-fronteira-do-canal.webp
+featured: false
+hidden: true
+lang: 'pt'
+---
+
+## O dia em que o arquivo saiu pela porta errada
+
+Em 10 de novembro de 2026, dois vídeos de um projeto foram entregues na conversa errada. Nada quebrou. Nenhum processo caiu, nenhum usuário reclamou, nenhum log marcou erro. O arquivo simplesmente apareceu onde não devia, e quem percebeu foi o dono do sistema, não um monitor.
+
+Esse é o tipo de falha que não se parece com falha de segurança. Não houve invasão, não houve credencial vazada, não houve exploit. Houve uma entrega legítima acontecendo no destino errado, feita por um componente que tinha permissão para os dois lados. E é exatamente por isso que ela é instrutiva: quando um processo tem direito de escrever em vários canais, a escolha do canal passa a ser uma decisão de segurança, e decisão de segurança tomada por parâmetro fixo no código é decisão que ninguém revisa.
+
+## Por que entregar é uma escrita privilegiada
+
+Quem entrega arquivo não está lendo, está escrevendo num lugar que outras pessoas veem. Um vídeo de projeto que cai na conversa pessoal do dono expõe o conteúdo a um público que não foi escolhido. Não importa que o conteúdo seja inofensivo; a fronteira não é sobre o que vazou, é sobre quem decidiu para onde ia.
+
+O mecanismo anterior tinha a fragilidade clássica desse tipo de automação: cada script que enviava arquivo carregava o próprio destino. Enquanto cada peça conhece só o seu destino, não existe visão do todo: o mesmo projeto fala em três lugares diferentes, e bastam duas cópias da lista de destinos para que uma delas fique desatualizada. Foi o que aconteceu. O destino estava gravado onde não devia, e nada verificava se aquele destino pertencia ao domínio de quem executava.
+
+A correção começou pelo óbvio: existir um verificador que compara o destino real de cada entrega com as rotas do perfil que executou, lendo essas rotas de uma fonte única na configuração, em vez de espalhá-las por cada script. Se o destino não está entre as rotas daquele perfil, a entrega não deveria ter saído.
+
+## A exceção que teria apagado o próprio motivo
+
+Aqui está a parte que quase deu errado, e é a lição que carrego até hoje. A primeira versão do verificador tinha, como é natural, uma lista de exceções. E a primeira exceção que aparece na cabeça de qualquer pessoa é o dono do sistema: se é o canal dele, é legítimo.
+
+Se essa exceção tivesse entrado, o caso que motivou o verificador passaria limpo. O incidente de 10 de novembro foi exatamente uma entrega no canal do dono. Um guard que considera legítimo justamente o evento que o fez existir não é um guard tolerante: é um guard que já nasceu sem função. A regra que ficou é dura e simples: a exceção nunca pode cobrir o caso motivador. Se cobrir, o critério está errado, não o incidente.
+
+A saída foi outra. Arquivo de projeto no canal pessoal só sai com autorização explícita na chamada, e essa autorização fica registrada na saída do próprio envio. Assim o verificador consegue distinguir "entrega autorizada" de "entrega que escapou", em vez de tratar as duas como a mesma coisa.
+
+## O escopo errado que quase matou o alarme
+
+O segundo tropeço foi de precisão. A primeira versão olhava todo envio, não só arquivo. O resultado medido: 105 envios de texto legítimos entre agentes foram classificados como vazamento, num total de 234 eventos, quase todos texto. Roteamento entre agentes é cross-domínio por desenho: um agente avisa outro, e isso não vaza arquivo de projeto nenhum.
+
+Um alarme que acusa o comportamento normal tem prazo de validade curto. Primeiro a pessoa investiga, depois se acostuma, depois ignora. Quando o achado verdadeiro aparecer no meio de cento e cinco falsos, ele vai passar. O escopo foi reduzido ao que de fato move dado entre domínios: arquivo. Texto continua livre porque texto é conversa; arquivo é entrega.
+
+O trecho que resume o critério:
+
+```python
+TIPOS_ARQUIVO = {"document", "photo", "video", "audio", "voice"}
+
+def deve_acusar(evento, rotas_do_perfil):
+    if evento["tipo"] not in TIPOS_ARQUIVO:
+        return False  # texto entre agentes é cross-domínio por desenho
+    return evento["chat"] not in rotas_do_perfil
+```
+
+Duas linhas de decisão, e cada uma nasceu de um erro medido.
+
+## O que muda na prática
+
+Primeiro, o verificador passou a ser silencioso quando está tudo limpo. Silêncio, nesse desenho, significa "medi e não achei nada", não "não rodei". A diferença entre as duas coisas é o que separa observabilidade de teatro: um guard que fala toda hora ensina a ser ignorado, e um guard que nunca fala não prova nada. O registro de execução guarda a varredura mesmo quando o resultado é vazio.
+
+Segundo, a fronteira deixou de depender de disciplina de quem escreve código. Enquanto o destino era parâmetro de cada script, a regra existia apenas na cabeça de quem revisava. Agora existe no caminho obrigatório de saída, e o erro aparece como recusa, antes de o arquivo sair.
+
+Terceiro, e mais importante: entrega fora do domínio passou a ser tratada como classe de incidente, não como detalhe de implementação. Um vídeo no canal errado é o mesmo tipo de erro que uma permissão larga demais ou um segredo legível por qualquer conta local. Nenhum dos três quebra nada no momento em que acontece. Todos os três só aparecem quando alguém olha.
+
+## Próximo passo
+
+O que falta é cobrir o caminho inverso: verificar não só para onde o arquivo foi, mas o que ele contém antes de sair. Um verificador de destino impede o vazamento por endereço; não impede que um arquivo com dado sensível seja enviado ao destino certo. São duas camadas diferentes, e a segunda ainda está na lista.

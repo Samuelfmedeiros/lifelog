@@ -1,0 +1,65 @@
+---
+title: "The channel boundary: delivering the file to the right place is defence"
+description: "Two project videos went out in the wrong conversation, with no error and no alert. The guard born from that almost died by its own exception."
+date: 2026-11-28 09:10:00 -03:00
+pubDate: 2026-11-28 12:50:00 -03:00
+project: seguranca
+tags: ["seguranca", "security", "guardrails", "architecture", "monitoring"]
+cover: /covers/seguranca-a-fronteira-do-canal.webp
+featured: false
+hidden: true
+lang: 'en'
+---
+
+## The day the file left through the wrong door
+
+On November 10, 2026, two videos from one project were delivered to the wrong conversation. Nothing broke. No process died, no user complained, no log line flagged an error. The file simply showed up where it should not have, and the person who noticed was the system owner, not a monitor.
+
+This is the kind of failure that does not look like a security failure. There was no intrusion, no leaked credential, no exploit. There was a legitimate delivery happening at the wrong destination, performed by a component that was allowed to write on both sides. That is exactly why it teaches something: when a process may write to several channels, picking the channel becomes a security decision, and a security decision baked into a hardcoded parameter is a decision nobody reviews.
+
+## Why delivery is a privileged write
+
+Delivering a file is not reading, it is writing somewhere other people look. A project video landing in the owner's personal conversation exposes content to an audience that was never chosen. Whether the content is harmless is beside the point; the boundary is not about what leaked, it is about who decided where it was going.
+
+The previous mechanism had the classic weakness of this kind of automation: every script that sent a file carried its own destination. While each piece only knows its own destination, there is no view of the whole: the same project speaks in three different places, and two copies of the destination list are enough for one of them to go stale. That is what happened. The destination lived where it should not have, and nothing checked whether that destination belonged to the domain of whoever was running.
+
+The fix started with the obvious part: a verifier that compares the real destination of each delivery against the routes of the profile that performed it, reading those routes from a single source in the configuration instead of spreading them across every script. If the destination is not among that profile's routes, the delivery should never have left.
+
+## The exception that would have erased its own reason
+
+Here is the part that almost went wrong, and the lesson I carry from it. The first version of the verifier had, as is natural, an exception list. And the first exception anyone thinks of is the system owner: if it is his channel, it is legitimate.
+
+Had that exception shipped, the very case that motivated the verifier would have passed clean. The November 10 incident was precisely a delivery into the owner's channel. A guard that considers legitimate exactly the event that brought it into existence is not a lenient guard; it is a guard that was stillborn. The rule that stuck is hard and simple: an exception may never cover the motivating case. If it does, the criterion is wrong, not the incident.
+
+The way out was different. A project file reaches the personal channel only with an explicit authorization on the call, and that authorization is recorded in the output of the send itself. That way the verifier can tell an authorized delivery apart from a delivery that escaped, instead of treating both as the same thing.
+
+## The wrong scope that almost killed the alarm
+
+The second stumble was about precision. The first version looked at every send, not just files. The measured result: 105 legitimate text sends between agents were classified as leakage, out of 234 events, almost all of them text. Agent-to-agent routing is cross-domain by design: one agent notifies another, and that leaks no project file at all.
+
+An alarm that accuses normal behaviour has a short shelf life. First someone investigates, then they get used to it, then they ignore it. When the real finding shows up among a hundred and five false ones, it will slip through. The scope was narrowed to what actually moves data across domains: files. Text stays free because text is conversation; a file is a delivery.
+
+The snippet that captures the criterion:
+
+```python
+FILE_KINDS = {"document", "photo", "video", "audio", "voice"}
+
+def should_flag(event, profile_routes):
+    if event["kind"] not in FILE_KINDS:
+        return False  # text between agents is cross-domain by design
+    return event["chat"] not in profile_routes
+```
+
+Two decision lines, each born from a measured mistake.
+
+## What changes in practice
+
+First, the verifier became silent when everything is clean. Silence in this design means "I measured and found nothing", not "I did not run". The difference between those two is what separates observability from theatre: a guard that speaks all the time teaches people to ignore it, and a guard that never speaks proves nothing. The execution record keeps the sweep even when the result is empty.
+
+Second, the boundary stopped depending on the discipline of whoever writes code. While the destination was a per-script parameter, the rule lived only in the reviewer's head. Now it lives on the mandatory exit path, and the mistake surfaces as a refusal before the file leaves.
+
+Third, and more important: delivery outside the domain became a class of incident instead of an implementation detail. A video in the wrong channel is the same kind of error as an over-broad permission or a secret readable by any local account. None of the three breaks anything at the moment it happens. All three only show up when someone looks.
+
+## Next step
+
+What is missing is the inverse path: checking not only where the file went, but what it carries before it leaves. A destination verifier stops leakage by address; it does not stop a file with sensitive data from being sent to the right destination. Those are two different layers, and the second one is still on the list.
