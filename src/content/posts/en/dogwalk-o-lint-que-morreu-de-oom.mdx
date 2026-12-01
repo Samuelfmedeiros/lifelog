@@ -1,0 +1,71 @@
+---
+title: "The lint that died of OOM, and the retry that only accepted death by signal"
+description: "A lint that takes 36 seconds died with exit 137 in CI and left master three commits without a deploy. The code was fine: the kernel was killing processes for lack of memory. The fix had to tell one apart from the other."
+date: 2026-11-27 15:22:00 -03:00
+pubDate: 2026-12-01 16:39:00 -03:00
+project: dogwalk
+tags: ["dogwalk", "ci-cd", "deploy", "devops", "quality"]
+icon: "🐶"
+cover: /covers/dogwalk-o-lint-que-morreu-de-oom.webp
+featured: false
+hidden: true
+lang: en
+---
+
+## A two-minute step and the whole pipeline stopped
+
+Run 46031489540 started normally. Master had just received a commit, the validation job came up, and the first heavy step, `Run lint`, began. After exactly 2 minutes and 5 seconds it exited with **exit 137**.
+
+Exit 137 is not a lint error code. It is 128 plus 9, SIGKILL. The kernel asked nothing: it picked the process and killed it.
+
+The rest was consequence. The `validate-and-deploy` job failed before reaching the build, the `Deploy to Cloudflare Pages` step was **skipped**, and master went **three commits without a deploy**. One of them was the most important of the day: commit `7899a1d7`, which fixed the traffic counter blowing past the KV write quota. The fix was committed, reviewed and tested, stuck in limbo because a style-check process died of exhaustion.
+
+## The code was not the culprit
+
+The first reflex is to open the lint log and look for the error. There is none: zero errors, 30 warnings, nothing that would justify death.
+
+So I ran the same lint, on the same repository version, on the local host: **36 seconds, 618 MB of RSS, 0 errors**. Five times faster than the moment it was killed in CI.
+
+What changed was the environment, not the code. The runner lives on the **same host** as the production services. In the same window as the lint's death, the kernel also killed the metrics process at 55 MB, the analytics database and the render server. A 55 MB process is not killed for being large; it is killed when the whole host is out of memory and the kernel picks victims by score, not by size.
+
+That is the detail that changes everything: **CI was not broken, the host was**. And CI was the only thing paying the bill alone, because it is the only process disposable enough to die without taking production down.
+
+## Blind retry does not fix it, and makes it worse
+
+The obvious reaction is to wrap the step in a retry. If it failed, run it again. The problem is that retry without a criterion turns CI into smoke: a test that genuinely fails gets repeated until it goes green by luck, and the regression lands on master wearing a "flaky" badge.
+
+I needed a distinction, not a repetition. It exists in Node's own `spawnSync`: when a process is killed by a signal, status comes back null and the `signal` field comes back filled (`SIGKILL`, `SIGTERM`). When the command fails on its own, status comes back filled and signal comes back null. Different states, delivered separately.
+
+The rule became this:
+
+```javascript
+export function decidir({ status, signal }, tentativa, max) {
+  if (status === 0) return { acao: 'ok', exit: 0, motivo: 'passou' };
+  const porSinal = signal != null || (typeof status === 'number' && status >= 128);
+  if (!porSinal) return { acao: 'falhar', exit: status ?? 1, motivo: 'falha real do comando' };
+  if (tentativa >= max) {
+    return { acao: 'falhar', exit: status ?? 137, motivo: 'morte por sinal com retries esgotados' };
+  }
+  return { acao: 'retry', exit: null, motivo: 'morte por sinal (provável OOM do host)' };
+}
+```
+
+Three decisions live in those lines.
+
+The first: `0 < rc < 128` is a **real failure**, and a real failure gets no retry. If lint finds an error or a test breaks an assertion, the answer is to fix the code, not to run it again until the error disappears. Retry exists for death by signal, because death by signal carries no information about the code.
+
+The second: `rc >= 128` also counts as a signal, even when the platform flattens the signal into a number instead of exposing the field. Trusting both representations of the same event costs less than losing the case.
+
+The third: **exhausted retries fail loud**. The wrapper prints `::error::` with the rc, the `load1` from `/proc/loadavg` and the available memory from `/proc/meminfo`. Without that, the next person reading the log sees "it died again" and restarts the investigation from scratch.
+
+## Where it was applied, and how I know it works
+
+The wrapper went into three workflow steps: `lint`, `typecheck` and the unit test suite. All of them heavy enough to become kernel targets under pressure, and all sharing the same property: if they fail because of code, retry helps nothing.
+
+The proof came in two layers. The wrapper's own suite closes at **7 of 7 tests**, covering rc 0, rc 137, rc 143, exhausted retries and rc 2 for misuse, that last one never turning into a retry because a wrong argument is the caller's error. And the real path: wrapping the full lint exited **rc 0**, the same 0 errors and 30 warnings as always.
+
+There is an honest limit. Retry improves the **resilience** of the deploy, not the **health** of the host. If the kernel keeps killing processes at every spike, the pipeline spends twice the time to arrive at the same place.
+
+## Next step
+
+The next step is to move the runner out of the production host or, until that happens, put it in a cgroup with its own memory ceiling, so the runner's pressure does not leak into the services and vice versa. As long as CI and production share the same pool, every build spike is a bet: either the build survives, or the service next door survives.
