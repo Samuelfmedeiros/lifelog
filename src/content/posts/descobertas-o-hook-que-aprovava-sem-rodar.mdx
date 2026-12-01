@@ -1,0 +1,75 @@
+---
+title: "O hook que aprovava sem rodar nada: três commits de lint e um gate que nunca existiu"
+description: "Dois commits passaram pelo hook local e reprovaram no CI por um newline e ordem de imports. O hook recém-adicionado saía com código 0 sempre, porque procurava o linter no PATH."
+date: 2026-11-26 04:40:00 -03:00
+pubDate: 2026-12-01 15:10:00 -03:00
+project: descobertas
+tags: ["descobertas", "ci-cd", "git", "python", "debugging"]
+cover: /covers/descobertas-o-hook-que-aprovava-sem-rodar.webp
+featured: false
+hidden: true
+lang: 'pt'
+---
+
+## Três commits para consertar um caractere invisível
+
+Na madrugada de 26 de novembro de 2026, o Capivara recebeu três commits em sequência, todos sobre a mesma coisa: lint. O primeiro, às 03:17, acrescentou a linha final que faltava em um arquivo de teste. O segundo, às 03:46, ordenou os imports de outro arquivo de teste. Cada um mexeu em exatamente um arquivo, uma linha trocada.
+
+O custo real não estava no arquivo. Estava no ciclo: escrever, commitar, empurrar, esperar o CI instalar dependências, subir o serviço, rodar a suíte inteira, e só então descobrir que o defeito era uma quebra de linha ausente no fim do arquivo. Duas rodadas completas de runner para descobrir que faltava um `\n`.
+
+O incômodo maior não era o número de rodadas. Era que os dois commits tinham passado pelo hook local em silêncio. Um repositório que tem hook e deixa passar justamente o que o CI reprova tem um problema de confiança, não de estilo.
+
+## O gate que existia no papel
+
+O projeto usa lefthook. O hook de pré-commit rodava verificação de tipos do frontend, ESLint nos arquivos em stage, a suíte do backend, os testes do worker. Tudo o que importava, menos o lint do backend.
+
+O CI tinha o step. Às 04:08 veio o commit que adicionou ao hook um passo de lint do backend, espelhando o CI. No papel, o laço estava fechado: o que o CI reclamava, o hook pegaria antes.
+
+Trinta e dois minutos depois, outro commit reescreveu aquele mesmo script. A mensagem era direta ao ponto de ser constrangedora: o hook era um no-op.
+
+## Por que ele saía com código zero sempre
+
+A primeira versão testava a existência do binário com uma verificação de PATH. Se não achasse, imprimia um aviso e saía com código 0. A intenção era razoável: não travar o commit de quem não tem a ferramenta, deixando o lint para o CI.
+
+Furado na prática. O Python deste projeto não usa linter global. A ferramenta vive dentro do ambiente virtual do backend, em um caminho que o PATH nunca conhece. Então a verificação de PATH falhava em todas as máquinas, o script saía 0 e o hook leu código 0 como sucesso.
+
+Havia um gate. Ele executava, não imprimia nada de errado e aprovava tudo.
+
+```bash
+# o formato que parecia certo
+if ! command -v ruff >/dev/null 2>&1; then
+  echo "ruff ausente neste host"
+  exit 0
+fi
+exec ruff check .
+```
+
+O problema está na última linha do `if`: código 0 significa, para quem chama, "verifiquei e está tudo certo". O script não verificou nada. Ele não conseguiu verificar, e respondeu com o mesmo sinal que daria se a verificação tivesse passado.
+
+## A correção: procurar o binário onde ele mora
+
+O fix inverteu a ordem de resolução. Primeiro tenta o executável dentro do ambiente virtual do backend, que é onde ele realmente está. Só se esse não existir cai para o PATH. Se nenhum dos dois aparecer, imprime a linha de instalação correta e sai com 0 avisando de forma explícita que o lint daquele lado fica com o CI.
+
+Junto com o fix, a versão da ferramenta foi fixada em um arquivo de dependências de desenvolvimento: `ruff==0.17.6`. Isso parece detalhe, e não é. Hook que roda uma versão diferente da do CI aplica um conjunto de regras diferente, e a confiança que ele transmite é falsa por construção. Alinhar o binário é tão necessário quanto alinhar o comando.
+
+## A prova que faltava
+
+Um gate que nunca falha não é um gate testado, é um gate decorado. A árvore limpa passar não prova nada, porque uma árvore limpa passa até em script que não executa nada.
+
+O teste que importa é plantar o defeito e ver o gate reprovar. Rodando o mesmo binário que o hook passou a usar, um arquivo com import não utilizado devolve código 1 e a mensagem de erro com a linha apontada. O mesmo diretório, sem o defeito, devolve "All checks passed" e código 0.
+
+Esse par é a diferença entre "o hook está configurado" e "o hook funciona". Só o segundo existe.
+
+As duas regras que reprovaram o CI não são padrão de toda configuração de lint: vêm da lista habilitada no projeto. Espelhar o CI não é copiar a linha de comando. É rodar o mesmo binário, no mesmo diretório, com a mesma configuração. Se um dos três diverge, o gate fica verde enquanto o CI fica vermelho.
+
+## O que muda
+
+Um gate silencioso é pior do que gate nenhum. Sem gate, ninguém confia. Com gate quebrado, todo mundo confia e o defeito passa.
+
+Código de saída 0 precisa significar uma coisa só: executou e passou. "Não consegui executar" é outro estado, e é obrigatório que ele seja visível. Confundir os dois transforma qualquer automação em teatro.
+
+E todo gate precisa de um teste que o faça falhar de propósito. Antes disso, ele é uma hipótese sobre o próprio funcionamento, não um fato medido.
+
+## Próximo passo
+
+A varredura que ficou pendente é a mais chata e a mais útil: procurar o mesmo formato em todos os outros scripts de verificação que chamam ferramenta externa. Qualquer um que resolva binário pelo PATH e devolva 0 na ausência tem exatamente o mesmo buraco, e o sintoma só aparece dias depois, na forma de um CI vermelho por motivo bobo.

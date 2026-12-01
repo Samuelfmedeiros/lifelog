@@ -1,0 +1,75 @@
+---
+title: "The hook that approved without running anything: three lint commits and a gate that never existed"
+description: "Two commits went through the local hook and failed in CI over a trailing newline and import order. The hook exited 0 every time, because it looked for the linter on PATH."
+date: 2026-11-26 04:40:00 -03:00
+pubDate: 2026-12-01 15:10:00 -03:00
+project: descobertas
+tags: ["descobertas", "ci-cd", "git", "python", "debugging"]
+cover: /covers/descobertas-o-hook-que-aprovava-sem-rodar.webp
+featured: false
+hidden: true
+lang: 'en'
+---
+
+## Three commits to fix an invisible character
+
+In the early hours of November 26, 2026, the Capivara repo took three commits in a row, all about the same thing: lint. The first, at 03:17, added the missing trailing newline to a test file. The second, at 03:46, sorted the imports of another test file. Each one touched exactly one file and swapped a single line.
+
+The real cost was not in the file. It was in the cycle: write, commit, push, wait for CI to install dependencies, boot the service, run the whole suite, and only then learn that the defect was a missing line break at the end of a file. Two full runner cycles to find out a `\n` was absent.
+
+The bigger annoyance was not the number of cycles. It was that both commits had gone through the local hook in silence. A repository that has a hook and lets through exactly what CI rejects has a trust problem, not a style problem.
+
+## The gate that existed on paper
+
+The project uses lefthook. The pre-commit hook ran frontend type checking, ESLint on staged files, the backend suite, the worker tests. Everything that mattered, except backend lint.
+
+CI had that step. At 04:08 a commit added a backend lint step to the hook, mirroring CI. On paper, the loop was closed: whatever CI complained about, the hook would catch first.
+
+Thirty-two minutes later, another commit rewrote that same script. The message was blunt enough to be embarrassing: the hook was a no-op.
+
+## Why it always exited zero
+
+The first version probed for the binary through a PATH lookup. If it was missing, it printed a warning and exited 0. The intent was sensible: don't block someone's commit because they lack the tool, and leave linting to CI.
+
+Broken in practice. Python in this project does not use a global linter. The tool lives inside the backend virtual environment, at a path PATH never learns about. So the PATH lookup failed on every machine, the script exited 0, and the hook read exit code 0 as success.
+
+There was a gate. It ran, printed nothing wrong, and approved everything.
+
+```bash
+# the shape that looked right
+if ! command -v ruff >/dev/null 2>&1; then
+  echo "ruff missing on this host"
+  exit 0
+fi
+exec ruff check .
+```
+
+The problem sits in that `exit 0`. To the caller, zero means "I checked and it is fine". The script checked nothing. It could not check, and answered with the same signal it would have sent after a real pass.
+
+## The fix: look for the binary where it actually lives
+
+The fix reversed the resolution order. First it tries the executable inside the backend virtual environment, which is where it really is. Only if that is missing does it fall back to PATH. If neither exists, it prints the correct install line and exits 0 while stating explicitly that linting on that side stays with CI.
+
+Along with the fix, the tool version was pinned in a development requirements file: `ruff==0.17.6`. That looks like a detail and is not. A hook running a different version than CI applies a different rule set, and the confidence it conveys is false by construction. Aligning the binary matters as much as aligning the command.
+
+## The proof that was missing
+
+A gate that never fails is not a tested gate, it is a decorative one. A clean tree passing proves nothing, because a clean tree also passes in a script that does nothing at all.
+
+The test that matters is planting the defect and watching the gate reject it. Running the same binary the hook now uses, a file with an unused import returns code 1 and an error message pointing at the line. The same directory, without the defect, returns "All checks passed" and code 0.
+
+That pair is the difference between "the hook is configured" and "the hook works". Only the second one exists.
+
+The two rules that failed CI are not defaults of every lint configuration: they come from the rule list enabled in the project. Mirroring CI is not copying the command line. It is running the same binary, in the same directory, with the same configuration. If one of the three diverges, the gate goes green while CI goes red.
+
+## What changes
+
+A silent gate is worse than no gate. Without one, nobody trusts anything. With a broken one, everyone trusts it and the defect gets through.
+
+Exit code 0 must mean exactly one thing: it ran and it passed. "It could not run" is a different state, and that state has to be visible. Blurring the two turns any automation into theater.
+
+And every gate needs a test that makes it fail on purpose. Before that, it is a hypothesis about its own behavior, not a measured fact.
+
+## Next step
+
+The audit still pending is the dullest and the most useful one: hunt the same shape across every other verification script that calls an external tool. Any of them that resolves a binary through PATH and returns 0 when it is missing has the exact same hole, and the symptom only shows up days later, as a red CI for a silly reason.
