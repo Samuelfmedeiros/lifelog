@@ -1,0 +1,60 @@
+---
+title: "The dashboard that counted the dev environment as a reader: 33 screens per session"
+description: "The dashboard reported 33.1 screens per session one week and 11.84 the next. Half of the production report was the product's local environment talking to the same collector as the blog."
+date: 2026-12-01 15:20:00 -03:00
+pubDate: 2026-12-01 18:00:00 -03:00
+project: lifelog
+tags: [lifelog, analytics, metrics, observability, lgpd, debugging]
+cover: /covers/lifelog-o-painel-que-contava-o-dev-como-leitor.webp
+featured: false
+hidden: true
+lang: 'en'
+---
+
+The analytics dashboard opened the week with a number that made no sense: 5,693 screen views across 172 sessions, or 33.1 screens per session. Bounce rate was low at 35.47% and average duration was 641 seconds. If that were true, every visitor had read a small library in ten minutes. I had seen that number before and always filed it under good traffic; this week I went looking for where it came from.
+
+The first lesson is that an average lies upward when there is a tail of artificially long sessions. The 5,693 screen views are an aggregate; the 33.1 is that aggregate divided by a denominator that does not correspond to readers. Looking at the buckets instead of the total was enough.
+
+## What the buckets said
+
+The most visited pages list for that week had a strange property: half of the origins were local addresses. The product's signup page, its scraping tool screen, the playground, the password recovery flow and the batch screen all showed dozens of views each, every one of them served from the development environment. They were not indexable pages of the public blog. They were the product open on the developer's machine, talking to the same collection dashboard as the live blog.
+
+The referrer told the same story from another angle: 114 sessions with no referrer at all, adding up to 1,457 pageviews. A session without a referrer started from a typed URL, an internal redirect or automation. In a healthy mix that is a minority. Here it was the largest slice.
+
+The device breakdown closed the diagnosis. Desktop had 77 sessions with 1,354 views, 17.6 per session. Mobile had 43 sessions with 112 views, 2.6 per session. The real reader, who mostly arrives on a phone, consumes two or three screens. The high number came from a desktop browser walking through application screens that the search audience never opens.
+
+## Why the local environment landed in the report
+
+The blog's analytics loader initializes the SDK with a fixed project identifier, written into the code and identical in every environment. The blog forwards collection calls through its own proxy, and that proxy points at the central event server. Nothing along that path asks which host the session came from.
+
+```ts
+// src/lib/analytics.ts (real excerpt, identifier omitted)
+window.op!('init', {
+  apiUrl: '/api/op',      // the site's own proxy
+  clientId: CLIENT_ID,    // hardcoded, same in dev and production
+  trackScreenViews: true,
+  trackOutgoingLinks: true,
+  trackAttributes: true,
+})
+```
+
+And the proxy, in the deploy manifest, forwards everything to the same collector:
+
+```json
+{ "source": "/api/op/:path*",
+  "destination": "https://openpanel.seu.pet/api/:path*" }
+```
+
+The painful detail: the project already had a privacy guard that fails the build when the analytics script loads outside the consent gate. There is an automated check in `scripts/check-consent-gate.mjs` that fails when the banner disappears, when the script is injected outside the consent module, or when the legal pages go missing. So there was rigor about WHO may load the script and no rule at all about WHERE it loads from. The coverage watched consent and let the environment through.
+
+## What this changes
+
+The practical consequence is that the dashboard was blending three surfaces with different purposes: the public blog, the product's authenticated screens and the development environment. When the developer browsed, average pages per session went up; when they stopped, it went down. The following week read 11.84 screens per session, and the last one read zero. A number that jumps from zero to thirty-three is not an audience trend, it is an instrument measuring different things over time.
+
+It also explains why SEO reading goes wrong when it starts from the aggregate. The search dashboard can be healthy while engagement averages are contaminated, and the other way round. The two must be read from separate sources: one for impressions and queries, one for behavior inside the site.
+
+The fix I am applying is conceptual before it is technical. Split the collection project by environment so development never writes into the production base. Filter the origin host before the event is sent, not after it is read, because filtering in the report is a patch: contaminated data stays there, waiting for someone to run the wrong calculation. And adopt a sanity threshold: if average screens per session goes past ten, the first hypothesis is instrument, not success.
+
+## Next step
+
+I will instrument the payload to carry the origin host and compare two weeks after the filter against the two contaminated weeks. If the average drops into the two to four screens per session range, the filter works and the earlier number was environment noise. If it does not drop, there is another source of long sessions to investigate, most likely automation without a referrer. Either way, the dashboard stops being a black box I open only to confirm that something went up.

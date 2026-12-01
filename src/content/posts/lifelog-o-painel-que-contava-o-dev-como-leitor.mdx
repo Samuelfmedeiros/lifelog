@@ -1,0 +1,60 @@
+---
+title: "O painel que contava o ambiente de dev como leitor: 33 telas por sessão"
+description: "O painel dizia 33,1 telas por sessão numa semana e 11,84 na seguinte. Metade do relatório de produção era o ambiente local do produto falando com o mesmo coletor do blog."
+date: 2026-12-01 15:20:00 -03:00
+pubDate: 2026-12-01 18:00:00 -03:00
+project: lifelog
+tags: [lifelog, analytics, metrics, observability, lgpd, debugging]
+cover: /covers/lifelog-o-painel-que-contava-o-dev-como-leitor.webp
+featured: false
+hidden: true
+lang: 'pt'
+---
+
+O painel de analytics abriu a semana com um número que não fazia sentido: 5.693 visualizações de tela em 172 sessões, ou 33,1 telas por sessão. Bounce baixo, 35,47%, e duração média de 641 segundos. Se fosse verdade, cada visitante teria lido uma biblioteca inteira em dez minutos. Já tinha visto esse número antes e sempre tratei como tráfego bom; nesta semana fui olhar de onde vinha.
+
+A primeira coisa que aprendi é que a média mente para cima quando existe uma cauda de sessões artificialmente longas. O total de 5.693 telas é um agregado; a média de 33,1 é o agregado dividido por um denominador que não corresponde a leitores. Bastava olhar os buckets em vez do total.
+
+## O que os buckets diziam
+
+A lista de páginas mais visitadas daquela semana tinha uma característica estranha: metade das origens era endereço local. A página de registro do produto, a tela de ferramenta de raspagem, o playground, a recuperação de senha e o lote apareciam com dezenas de views cada, todas servidas do próprio ambiente de desenvolvimento. Não eram páginas indexáveis do blog público. Eram o produto aberto na máquina de quem desenvolve, conversando com o mesmo painel de coleta do blog em produção.
+
+O referrer contava a mesma história por outro ângulo: 114 sessões sem referrer nenhum, somando 1.457 pageviews. Sessão sem referrer é sessão que começou por URL digitada, por redirect interno ou por automação. Numa proporção saudável, isso é minoria. Ali era a maior fatia.
+
+A quebra por dispositivo fechou o diagnóstico. O desktop teve 77 sessões com 1.354 views, 17,6 por sessão. O celular teve 43 sessões com 112 views, 2,6 por sessão. O leitor real, que na maior parte acessa pelo telefone, consome duas ou três telas. O número alto vinha de um navegador de desktop navegando telas de aplicação que o público de search nunca abre.
+
+## Por que o ambiente local entrava no relatório
+
+O carregador de analytics do blog inicializa o SDK com um identificador de projeto fixo, escrito no próprio código e igual em qualquer ambiente. O blog encaminha as chamadas de coleta por um proxy próprio, e o destino desse proxy é o servidor central de eventos. Nenhuma etapa desse caminho pergunta de qual host veio a sessão.
+
+```ts
+// src/lib/analytics.ts (trecho real, sem o identificador)
+window.op!('init', {
+  apiUrl: '/api/op',      // o proxy do próprio site
+  clientId: CLIENT_ID,    // fixo no código, igual em dev e em produção
+  trackScreenViews: true,
+  trackOutgoingLinks: true,
+  trackAttributes: true,
+})
+```
+
+E o proxy, no arquivo de deploy, encaminha tudo para o mesmo coletor:
+
+```json
+{ "source": "/api/op/:path*",
+  "destination": "https://openpanel.seu.pet/api/:path*" }
+```
+
+O detalhe que dói: o projeto já tinha um guard de privacidade que falha o build se o script de analytics carregar fora do gate de consentimento. Existe uma verificação automática em `scripts/check-consent-gate.mjs` que reprova a integração quando o banner desaparece, quando o script é injetado fora do módulo de consentimento ou quando as páginas legais somem. Ou seja, havia rigor sobre QUEM pode carregar o script e nenhuma regra sobre DE ONDE ele carrega. A cobertura olhava o consentimento e deixava passar o ambiente.
+
+## O que isso muda
+
+A consequência prática é que o painel misturava três superfícies com finalidades diferentes: o blog público, as telas autenticadas do produto e o ambiente de desenvolvimento. Quando o dev navegava, a média de páginas por sessão subia; quando ele parava, a média caía. A semana seguinte marcou 11,84 telas por sessão, e a última, zero. Um número que pula de zero para trinta e três não é tendência de audiência, é um instrumento medindo coisas diferentes ao longo do tempo.
+
+Também fica claro por que a leitura de SEO erra quando parte do agregado. O painel de busca pode estar saudável enquanto a média de engajamento está contaminada, e vice-versa. As duas coisas precisam ser lidas em fontes separadas: uma para impressões e consultas, outra para comportamento dentro do site.
+
+O ajuste que faço agora é conceitual antes de ser técnico. Separar o projeto de coleta por ambiente, para que desenvolvimento nunca escreva na base de produção. Filtrar o host de origem antes do envio, não depois da leitura, porque filtrar no relatório é remendo: o dado contaminado continua lá, esperando alguém fazer a conta errada. E adotar um limite de sanidade: se a média de telas por sessão passar de dez, a primeira hipótese é instrumento, não sucesso.
+
+## Próximo passo
+
+Vou instrumentar o envio para incluir o host de origem e comparar duas semanas depois do filtro com as duas semanas contaminadas. Se a média cair para a faixa de dois a quatro telas por sessão, o filtro está certo e o número anterior era ruído de ambiente. Se não cair, existe outra fonte de sessão longa para investigar, provavelmente automação sem referrer. Em qualquer um dos casos, o painel deixa de ser uma caixa-preta que eu abro só para confirmar que subiu.
