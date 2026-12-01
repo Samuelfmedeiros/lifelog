@@ -1,0 +1,75 @@
+---
+title: "The panel that died with the thing it watched"
+description: "The Yurumi health report stopped going out on the day the disk stalled. It did not report the problem: it became the second problem, stuck in the same I/O."
+date: 2026-11-27 11:36:00 -03:00
+pubDate: 2026-12-01 16:00:00 -03:00
+project: yurumi
+lang: 'en'
+tags: ["yurumi", "observability", "reliability", "monitoring", "ops", "python"]
+cover: /covers/yurumi-o-painel-que-morria-junto-com-o-que-vigiava.webp
+featured: false
+hidden: true
+---
+
+## The watcher that depended on the watched
+
+Yurumi has a health panel: a scheduled process that looks at the state of the system, checks backups, counts collections and returns a text report. It is what answers "is everything fine?" without opening a terminal. When it runs, the report arrives. When it does not run, nobody knows it did not run.
+
+On November 27, the disk holding the backups had its I/O stalled. A concurrent export of the vector database was running and host load was above 90. In that state, even listing the contents of a directory on that volume took more than twenty seconds. Any read there was expensive.
+
+The panel did not know that. It walked dozens of collection directories, one at a time, to assemble the report list. It joined the queue of the stalled disk, got stuck, and the scheduler did what the manual says: killed the process on timeout. The result was exit code 124 and no report.
+
+It is worth rereading the sequence slowly. The host was under real pressure. The component built to detect exactly that kind of situation was the first to die because of it. On the only day the report mattered, it was the only day it did not come out.
+
+## The architecture error hidden in the detail
+
+The cause was not the disk, it was the coupling. The health panel touched an expensive resource synchronously, without a deadline, on the critical path of its own execution. That works as long as the resource answers. The moment it degrades, the observer inherits the degradation and disappears before it can report what it saw.
+
+It is the same pattern as a fire alarm wired to the same breaker as the system it monitors. While there is power, all good. When the panel goes down, the alarm goes with it and nobody learns why.
+
+## How the fix was assembled
+
+Three changes, each solving one part of the problem.
+
+The first was narrowing the scope. Instead of walking dozens of directories, the panel now looks at only the three largest, which is enough to tell whether the day's backup landed. A good report is not the one with more lines, it is the one that comes out.
+
+The second was isolating the expensive call with a deadline. The scan now runs on a thread marked as daemon, with a short wait window. If the volume does not answer within that window, the panel moves on without that data instead of waiting forever.
+
+```python
+def collect_with_deadline(fn, deadline=4):
+    box = {}
+    def target():
+        box["value"] = fn()
+
+    t = threading.Thread(target=target, daemon=True)   # does not hold shutdown
+    t.start()
+    t.join(deadline)
+
+    if t.is_alive():
+        return None          # missing data, not a hanging process
+    return box.get("value")
+```
+
+The third was the exit path. When the volume does not answer, the panel reads the local log of the backup job itself, which records the copy result. The report still goes out, flagged as coming from a secondary source, instead of not going out at all.
+
+## The detail that almost slipped through
+
+The first attempt used a regular thread pool, which looks like the obvious solution and is not. Pool threads are not daemons: they hold process shutdown even after the main work is done. The symptom was subtle: the report printed correctly, and the process stayed alive for two minutes and forty seconds afterwards, waiting on a thread that was still stuck on the disk. Anyone watching the output would see success; anyone watching runtime would see a hanging process.
+
+The lesson here is specific and applies to any scheduled script: actually exiting is part of the contract. A thread that cannot be abandoned turns a read timeout into a process timeout, and the exit code starts lying about what happened.
+
+## The measurement
+
+Before, the process blew through a one hundred and fifty second limit without returning a useful exit code. After, it finished successfully in 41.9 seconds, with the complete report and the backup identified in the log.
+
+The number that matters is not the speed, it is the existence of the report on the worst day. A panel that answers in two seconds when everything is fine and disappears when something breaks is not a health panel, it is a good-days panel.
+
+## What this changes
+
+A monitor cannot share the fragility of what it monitors. Every external dependency on the report path needs an explicit deadline, every expensive read needs an alternative, and every process needs a guaranteed way to finish.
+
+There is also the distinction between missing data and missing response. The old panel treated both as the same thing, and that is why it hung. The new one can say "I could not look at the volume" and still deliver the rest.
+
+## Next step
+
+The follow-up is measuring the panel's runtime every day and treating any jump as a signal, not noise. If the report starts taking longer again, some dependency got slow again, and it is better to find that out while the panel is still standing.

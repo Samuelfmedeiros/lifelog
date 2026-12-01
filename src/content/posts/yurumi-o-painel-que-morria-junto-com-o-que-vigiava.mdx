@@ -1,0 +1,75 @@
+---
+title: "O painel que morria junto com o que ele vigiava"
+description: "O relatório de saúde do Yurumi deixou de sair no dia em que o disco travou. Ele não avisou do problema: ele virou o segundo problema, preso no mesmo I/O."
+date: 2026-11-27 11:36:00 -03:00
+pubDate: 2026-12-01 16:00:00 -03:00
+project: yurumi
+lang: 'pt'
+tags: ["yurumi", "observability", "reliability", "monitoring", "ops", "python"]
+cover: /covers/yurumi-o-painel-que-morria-junto-com-o-que-vigiava.webp
+featured: false
+hidden: true
+---
+
+## O vigia que dependia do vigiado
+
+O Yurumi tem um painel de saúde: um processo agendado que olha o estado do sistema, confere backups, conta coleções e devolve um relatório em texto. É o que responde à pergunta "está tudo bem?" sem precisar abrir terminal. Quando ele roda, o relatório chega. Quando ele não roda, ninguém sabe que ele não rodou.
+
+No dia 27 de novembro, o disco que guarda os backups estava com o I/O travado. Havia um export concorrente do banco vetorial e a carga do host passava de 90. Nesse estado, até listar o conteúdo de um diretório daquele volume levava mais de vinte segundos. Qualquer leitura ali custava caro.
+
+O painel não sabia disso. Ele varria dezenas de diretórios de coleção, um a um, para montar a lista do relatório. Entrou na fila do disco travado, ficou preso, e o agendador fez o que manda o manual: matou o processo por tempo limite. O resultado foi um código de saída 124 e nenhum relatório.
+
+Vale reler a sequência com calma. O host estava sob pressão real. O componente criado para detectar exatamente esse tipo de situação foi o primeiro a morrer por causa dela. No único dia em que o relatório importava, foi o único dia em que ele não saiu.
+
+## O erro de arquitetura escondido no detalhe
+
+A causa não foi o disco, foi o acoplamento. O painel de saúde acessava um recurso caro de forma síncrona, sem prazo, no caminho crítico da própria execução. Isso funciona enquanto o recurso responde. No instante em que ele degrada, o observador herda a degradação e desaparece antes de conseguir contar o que viu.
+
+É o mesmo padrão de um alarme de incêndio ligado na mesma tomada do sistema que ele monitora. Enquanto há energia, tudo certo. Quando o quadro cai, o alarme cai junto e ninguém fica sabendo por quê.
+
+## Como a correção foi montada
+
+Três mudanças, cada uma resolvendo uma parte do problema.
+
+A primeira foi reduzir o escopo. Em vez de percorrer dezenas de diretórios, o painel passou a olhar apenas os três maiores, que são suficientes para dizer se o backup do dia entrou. Relatório bom não é o que tem mais linhas, é o que sai.
+
+A segunda foi isolar a chamada cara com prazo. A varredura passou a rodar numa thread marcada como daemon, com um tempo de espera curto. Se o volume não responder dentro da janela, o painel segue sem aquele dado em vez de esperar para sempre.
+
+```python
+def coletar_com_prazo(fn, prazo=4):
+    caixa = {}
+    def alvo():
+        caixa["valor"] = fn()
+
+    t = threading.Thread(target=alvo, daemon=True)   # nao segura o encerramento
+    t.start()
+    t.join(prazo)
+
+    if t.is_alive():
+        return None          # dado ausente, nao processo pendurado
+    return caixa.get("valor")
+```
+
+A terceira foi o caminho de saída. Quando o volume não responde, o painel lê o log local do próprio job de backup, que registra o resultado da cópia. O relatório continua saindo, com a informação de que veio de uma fonte secundária, em vez de não sair.
+
+## O detalhe que quase passou
+
+A primeira tentativa usou um pool de threads comum, que parece a solução óbvia e não é. Thread de pool não é daemon: ela segura o encerramento do processo mesmo depois de o trabalho principal terminar. O sintoma foi fino: o relatório era impresso corretamente, e o processo continuava vivo por dois minutos e quarenta segundos depois disso, esperando uma thread que ficara presa no disco. Quem olhasse a saída veria sucesso; quem olhasse o tempo de execução veria um processo pendurado.
+
+A lição aqui é específica e vale para qualquer script agendado: encerrar de verdade faz parte do contrato. Uma thread que não pode ser abandonada transforma timeout de leitura em timeout de processo, e o código de saída passa a mentir sobre o que aconteceu.
+
+## A medição
+
+Antes, o processo estourava o limite de cento e cinquenta segundos sem devolver código de saída útil. Depois, fechou com sucesso em 41,9 segundos, com o relatório completo e o backup identificado no log.
+
+O número que importa não é a velocidade, é a existência do relatório no pior dia. Um painel que responde em dois segundos quando está tudo bem e desaparece quando algo quebra não é um painel de saúde, é um painel de dias bons.
+
+## O que muda
+
+Monitor não pode compartilhar a fragilidade do que ele monitora. Toda dependência externa no caminho do relatório precisa de prazo explícito, toda leitura cara precisa de alternativa, e todo processo precisa de um jeito garantido de terminar.
+
+Ficou também a distinção entre ausência de dado e ausência de resposta. O painel antigo tratava as duas como a mesma coisa, e por isso ficava preso. O novo sabe dizer "não consegui olhar o volume" e mesmo assim entregar o resto.
+
+## Próximo passo
+
+O acompanhamento agora é medir o tempo de execução do painel todos os dias e tratar qualquer salto como sinal, não como ruído. Se o relatório voltar a crescer em duração, é porque alguma dependência voltou a ficar lenta, e é melhor descobrir isso com o painel ainda de pé.
