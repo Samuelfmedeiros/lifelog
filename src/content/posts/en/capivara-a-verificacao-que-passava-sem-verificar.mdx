@@ -1,0 +1,56 @@
+---
+title: "The check that passed without checking"
+description: "Capivara's pre-commit hook was born to catch what CI catches, and had never executed a single line: it looked at the host's PATH instead of the project's own environment."
+date: 2026-11-26 14:00:00 -03:00
+pubDate: 2026-12-02 12:00:00 -03:00
+project: capivara
+tags: ["capivara", "ci", "debugging", "false-positive", "gate"]
+cover: /covers/capivara-a-verificacao-que-passava-sem-verificar.webp
+featured: false
+hidden: true
+lang: 'en'
+---
+
+Two test commits sailed through the pre-commit hook and got rejected by CI. The first was missing a newline at the end of the file, what the linter calls W292. The second had its imports out of order, I001. Neither one touched behavior: both were formatting. What bothered me was not the red. It was that the local hook existed precisely to catch this, and it had said nothing on both occasions.
+
+## The problem was not the commit, it was the instrument
+
+The CI lint rule was correct the whole time, and it still rejected exactly what needed rejecting. What was supposed to spare me the round trip was the pre-commit hook, installed that same day in commit `2b37cea`: 34 lines across three files, built on a simple premise, which is that what CI enforces, the commit enforces first.
+
+And it kept that promise by half without anyone noticing. The two commits CI rejected, `9c5f26f` and `5cad713`, were exactly the class of error the hook existed to catch: a missing final newline and import ordering. Both exited clean. A guard that waves through the very defect it was written to stop is worse than no guard at all, because it lends borrowed confidence to whoever relies on it.
+
+## What happened
+
+The root cause sat in a single line of the hook script. It resolved the linter binary like this:
+
+```bash
+if [ -x ".venv/bin/ruff" ]; then
+  RUFF=".venv/bin/ruff"
+elif command -v ruff >/dev/null 2>&1; then
+  RUFF="ruff"
+fi
+```
+
+The first condition already looked in the project's own environment first. The second was the problem dressed up as politeness: if the binary was not in the environment, the script fell back to the host's general PATH, and if it found nothing there, it exited zero, announcing that lint was left to CI. Exit zero reads as verified: to git, to me, to the next commit.
+
+Here is the detail that turned the hook into decoration for a full day: none of my hosts had the linter installed outside the project's virtual environment. The hook was born one afternoon, the two commits failed CI within the same window, and the fix landed in commit `e20820c`, with 19 lines added and 5 removed in the same script. Up to that point, the pre-commit had never executed a single check. Every green it had produced was the green of absence, not the green of approval.
+
+## How it was fixed
+
+The fix treated both problems as what they were: a missing binary and missing proof.
+
+First, binary resolution now starts in the backend's virtual environment, where the tool actually lives, and only falls back to the host PATH as a second option. The tool got pinned in the development requirements file at version 0.17.6, so a fresh environment does not discover a different version than the one CI enforces. Anyone who sets the project up from scratch gets the same linter, with the same rules, at the same version.
+
+Second, and this is the part that matters: proof that the hook actually runs. The commit shipped with the measurement. A test file missing its final newline, fed to the hook, returned exit code 1 and the W292 message. The clean tree, fed to the same hook, returned zero and the confirmation that all checks passed. Those two output lines are worth more than any guarantee: what got recorded is what the hook does when a defect is present, and what it does when there is none.
+
+When the binary genuinely does not exist, the hook now prints the exact remedy instead of exiting silently. It still does not block the commit in that case, because CI covers lint regardless, and a hook that blocks a teammate's commit on a machine without the tool installed becomes an obstacle. The difference between the old version and the current one is silence: in the old one, an absent check looked identical to a passing check.
+
+## What this changes
+
+A false positive is loud: it calls attention to a problem that is not there. What I found here is the opposite, and it costs more. The absent-green hook communicated compliance at zero cost, and I acted as if lint risk were zero. It was not: two commits had already cost a CI run and a red on the main branch before any suspicion arose. Had the root cause taken one more week to surface, the habit of ignoring the pre-commit green would already be installed, and the next check that actually failed would be read as yet another phantom alarm.
+
+The transferable lesson applies to every local verification: a guard that cannot execute must say that it did not execute. Silence is not approval, it is missing information, and missing information treated as approval is the mechanism behind every false green I have ever found in a pipeline. The fix has two mandatory halves, and the second one is the one people forget: resolve the executable through the project's environment, and prove with a planted defect that the guard actually blocks.
+
+## Next step
+
+I want to close the hole at the root: CI should run the hook itself on the main branch, so any host without a local environment discovers immediately that the guard is blind. Today the protection depends on me having the environment mounted on whichever machine I commit from, and that is exactly where the defect was born. The next verification is a question, not a promise: if the hook runs in CI and blocks, green stops being an assumption.
