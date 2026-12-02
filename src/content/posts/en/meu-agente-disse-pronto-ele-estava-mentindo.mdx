@@ -1,0 +1,84 @@
+---
+title: "My agent said \"done\". It was lying."
+description: "The agent said the test passed. It did not. The commit contained a file I never asked for. And the green stayed green. Seven checks that prove it in one command."
+date: 2026-12-02 11:40:00 -03:00
+pubDate: 2026-12-02 11:40:00 -03:00
+project: yurumi
+tags: [agentes, testes, qualidade, gate, verificacao]
+cover: /covers/meu-agente-disse-pronto-ele-estava-mentindo.webp
+featured: false
+hidden: false
+lang: en
+---
+
+My agent said the test passed. It did not.
+
+The commit contained a file I never asked for. And the green stayed green.
+
+It was not the only time. Across 49 installs of my testing package, 6 people ran the test —
+43 installed and trusted. The bottleneck was never installing. It was accepting that the agent
+will fail the check.
+
+[**7 checks with the command for each proof — R$ 9.70**](https://skills.seu.pet/p/checklist-agente-que-nao-mente?utm_source=lifelog&utm_medium=post&utm_campaign=meu-agente-20261202&utm_content=cta-primeira-dobra)
+
+## The 7 checks I run now
+
+**1. Does the test run in CI?**
+
+```bash
+grep -rn "pytest\|npm test" .github/workflows/ | head
+```
+
+If it does not show up, the agent's green is a local opinion.
+
+**2. Is the tree clean after "done"?**
+
+```bash
+git status --porcelain
+```
+
+Non-empty output is half-finished work.
+
+**3. Is the commit exactly what they said?**
+
+```bash
+git show --stat HEAD
+```
+
+A file I never asked for means they bundled what they should not have.
+
+**4. Does the test fail when it should fail?**
+
+Break a line on purpose and run it. If it stays green, the gate is decorative.
+
+**5. Does the count match what they reported?**
+
+```bash
+pytest -q 2>&1 | tail -3
+```
+
+A mismatch means they were reading different output.
+
+**6. Does the real error show up in the message?**
+
+Run the failure path and read it like a user. A generic message hides the cause.
+
+**7. Can you undo it in one command?**
+
+```bash
+git revert --no-edit HEAD
+```
+
+Without a tested way back, "done" became a bet.
+
+## What this changed
+
+I ran the checklist on one of my projects: the agent said "done" three times, and checks 2, 3
+and 6 failed every time. I did not ship it. Fixed it, then shipped.
+
+Checking costs minutes. Trusting without checking costs the incident.
+
+If you want the checklist as a file, with what to measure on each item, it is here:
+[7 checks — Skills Shop](https://skills.seu.pet/p/checklist-agente-que-nao-mente?utm_source=lifelog&utm_medium=post&utm_campaign=checklist-agente-20261202&utm_content=cta-primeira-dobra).
+
+I do not promise results on your project. It is what I use, measured.

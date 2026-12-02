@@ -1,0 +1,73 @@
+---
+title: "7 checks before trusting an agent's \"done\""
+description: "The checklist I run before accepting an agent's delivery, with the command for each proof. 49 installs, 6 people ran the test: 88% trusted without verifying."
+date: 2026-12-01 21:40:00 -03:00
+pubDate: 2026-12-01 21:40:00 -03:00
+project: yurumi
+tags: [agentes, testes, qualidade, gate, confianca]
+cover: /covers/checklist-agente-que-nao-mente.webp
+featured: false
+hidden: false
+lang: en
+---
+
+Accepting the agent's "done" without verifying is the mistake that cost me the most time. These
+are the seven checks I run before letting a delivery through, with the command for each one.
+
+## 1. Does the test run in CI, or only on your machine?
+
+```bash
+grep -rn "pytest\|npm test\|go test" .github/workflows/ | head
+```
+
+If it does not show up, the agent's green is a local opinion.
+
+## 2. Is the tree clean after "done"?
+
+```bash
+git status --porcelain
+```
+
+Non-empty output means half-finished work, or a file that should never have been touched.
+
+## 3. Does the commit contain exactly what they said?
+
+```bash
+git show --stat HEAD
+```
+
+A file you never asked for in the diff means the agent bundled what they should not have.
+
+## 4. Does the test fail when it should fail?
+
+Break a line on purpose and run the test. If it stays green, the gate is decorative.
+
+## 5. Does the test count match what they reported?
+
+```bash
+pytest -q 2>&1 | tail -3
+```
+
+A mismatch between the number they cited and the measured one means they read different output.
+
+## 6. Does the real error show up in the message?
+
+Run the failure path and read it like a user. A generic message hides the cause.
+
+## 7. Can you undo it in one command?
+
+```bash
+git revert --no-edit HEAD
+```
+
+Without a tested way back, "done" became a bet.
+
+## What this measured
+
+On one of my free packages: 49 installs, 6 people ran the test, 32 executions. The bottleneck
+was never installing; it was accepting that the agent will fail the check.
+
+If you want the checklist as a file, with what to measure on each item, it is here:
+[checklist on the Skills Shop](https://skills.seu.pet/p/checklist-agente-que-nao-mente?utm_source=lifelog&utm_medium=post&utm_campaign=checklist-agente-202612).
+
+No promise of results: it is what I use, not a guarantee that it works on your project.
