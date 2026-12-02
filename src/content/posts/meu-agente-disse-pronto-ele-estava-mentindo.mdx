@@ -1,0 +1,83 @@
+---
+title: "Meu agente disse \"pronto\". Ele estava mentindo."
+description: "O agente disse que o teste passava. Não passava. O commit tinha arquivo que eu não pedi. E o verde continuava verde. Sete verificações que provam em um comando."
+date: 2026-12-02 11:40:00 -03:00
+pubDate: 2026-12-02 11:40:00 -03:00
+project: yurumi
+tags: [agentes, testes, qualidade, gate, verificacao]
+cover: /covers/meu-agente-disse-pronto-ele-estava-mentindo.webp
+featured: false
+hidden: false
+---
+
+Meu agente disse que o teste passava. Não passava.
+
+O commit tinha arquivo que eu não pedi. E o verde continuava verde.
+
+Não foi a única vez. Em 49 instalações do meu pacote de testes, 6 pessoas rodaram o
+teste — 43 instalaram e confiaram. O gargalo nunca foi instalar. Foi aceitar que o
+agente vai ser reprovado.
+
+[**7 verificações com o comando de cada prova — R$ 9,70**](https://skills.seu.pet/p/checklist-agente-que-nao-mente?utm_source=lifelog&utm_medium=post&utm_campaign=meu-agente-20261202&utm_content=cta-primeira-dobra)
+
+## As 7 verificações que eu rodo agora
+
+**1. O teste roda no CI?**
+
+```bash
+grep -rn "pytest\|npm test" .github/workflows/ | head
+```
+
+Se não aparece, o verde do agente é opinião local.
+
+**2. A árvore está limpa depois do "pronto"?**
+
+```bash
+git status --porcelain
+```
+
+Saída não vazia é trabalho pela metade.
+
+**3. O commit é exatamente o que ele disse?**
+
+```bash
+git show --stat HEAD
+```
+
+Arquivo que eu não pedi significa que ele juntou o que não devia.
+
+**4. O teste falha quando deve falhar?**
+
+Quebre uma linha e rode. Se continuar verde, o gate é decorativo.
+
+**5. A contagem bate com a que ele reportou?**
+
+```bash
+pytest -q 2>&1 | tail -3
+```
+
+Divergência é ele lendo outra saída.
+
+**6. O erro real aparece na mensagem?**
+
+Rode o caminho de falha e leia como usuário. Mensagem genérica esconde a causa.
+
+**7. Dá para desfazer em um comando?**
+
+```bash
+git revert --no-edit HEAD
+```
+
+Sem caminho de volta testado, "feito" virou aposta.
+
+## O que isso mudou
+
+Rodei o checklist num projeto meu: o agente disse "pronto" três vezes e as três
+verificações 2, 3 e 6 falharam. Não entreguei. Corrigi, e entreguei.
+
+O custo de checar é minutos. O custo de confiar sem checar é o incidente.
+
+Se quiser o checklist em arquivo, com o que medir em cada item, ele está aqui:
+[7 verificações — Skills Shop](https://skills.seu.pet/p/checklist-agente-que-nao-mente?utm_source=lifelog&utm_medium=post&utm_campaign=checklist-agente-20261202&utm_content=cta-primeira-dobra).
+
+Não prometo resultado no seu projeto. É o que eu uso, medido.
