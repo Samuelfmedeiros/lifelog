@@ -1,0 +1,72 @@
+---
+title: "7 verificações antes de confiar no \"feito\" do agente"
+description: "O checklist que eu rodo antes de aceitar entrega de agente, com o comando de cada prova. 49 instalações, 6 pessoas rodaram o teste: 88% confiou sem conferir."
+date: 2026-12-01 21:40:00 -03:00
+pubDate: 2026-12-01 21:40:00 -03:00
+project: yurumi
+tags: [agentes, testes, qualidade, gate, confianca]
+cover: /covers/checklist-agente-que-nao-mente.webp
+featured: false
+hidden: false
+---
+
+Aceitar o "pronto" do agente sem conferir é o erro que mais me custou tempo. Estas são as sete
+verificações que eu rodo antes de deixar uma entrega passar, com o comando de cada uma.
+
+## 1. O teste roda no CI ou só na sua máquina?
+
+```bash
+grep -rn "pytest\|npm test\|go test" .github/workflows/ | head
+```
+
+Se não aparece, o verde do agente é opinião local.
+
+## 2. A árvore está limpa depois do "pronto"?
+
+```bash
+git status --porcelain
+```
+
+Saída não vazia quer dizer trabalho pela metade ou arquivo que não devia ter sido tocado.
+
+## 3. O commit contém exatamente o que ele disse?
+
+```bash
+git show --stat HEAD
+```
+
+Arquivo que você não pediu no diff significa que o agente juntou o que não devia.
+
+## 4. O teste falha quando deve falhar?
+
+Quebre uma linha de propósito e rode o teste. Se continuar verde, o gate é decorativo.
+
+## 5. A contagem de testes bate com a que ele reportou?
+
+```bash
+pytest -q 2>&1 | tail -3
+```
+
+Divergência entre o número citado e o medido significa que ele leu outra saída.
+
+## 6. O erro real aparece na mensagem?
+
+Rode o caminho de falha e leia como usuário. Mensagem genérica esconde a causa.
+
+## 7. Você consegue desfazer em um comando?
+
+```bash
+git revert --no-edit HEAD
+```
+
+Sem caminho de volta testado, "feito" virou aposta.
+
+## O que isso mediu
+
+Num pacote grátis meu: 49 instalações, 6 pessoas rodaram o teste, 32 execuções. O gargalo nunca
+foi instalar, foi aceitar que o agente vai ser reprovado.
+
+Se quiser o checklist em arquivo, com o que medir em cada item, ele está aqui:
+[checklist no Skills Shop](https://skills.seu.pet/p/checklist-agente-que-nao-mente?utm_source=lifelog&utm_medium=post&utm_campaign=checklist-agente-202612).
+
+Sem promessa de resultado: é o que eu uso, não uma garantia de que funciona no seu projeto.
