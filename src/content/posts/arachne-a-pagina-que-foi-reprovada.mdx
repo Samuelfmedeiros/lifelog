@@ -1,0 +1,60 @@
+---
+title: "A página que foi reprovada: foto real, grafo mínimo e 44 pixels de toque"
+description: "A primeira dobra do Arachne foi desenhada com arte gerada e o checklist de acessibilidade no verde. Duas reprovações em dois dias mostraram que decoração sobre foto vira ruído e que altura de controle não é área de toque."
+date: 2026-12-01 09:00:00 -03:00
+pubDate: 2026-12-02 08:40:00 -03:00
+project: arachne
+tags: [arachne, accessibility, ui, ux, vue, redesign]
+cover: /covers/arachne-a-pagina-que-foi-reprovada.webp
+featured: false
+hidden: true
+lang: pt
+---
+
+import Terminal from '../../components/TerminalWidget.astro'
+
+## A landing parecia pronta e ainda assim foi reprovada
+
+A tela pública do Arachne tinha passado semanas sendo julgada pelo que ela *diz*. Ninguém tinha olhado pelo que ela *mostra*. Quando a primeira dobra foi refeita em 1 de dezembro, a hipótese era simples: tirar o genérico e colocar material de verdade.
+
+O commit `3dce55a1` estreitou a navbar para uma aparência constante, com fio de 1 pixel e blur, e moveu o card do hero para um recuo de 16 pixels com contorno nos quatro lados. A altura da navbar passou a ser medida do DOM em vez de fixada por breakpoint, porque o valor fixo quebrava justo no tamanho de tela que mais importa. A navegação rápida duplicada saiu: ela lia como uma segunda navbar, e os destinos ficaram no rodapé.
+
+A parte mais trabalhosa foi a imagem. Treze fotos reais em domínio público entraram no lugar de ilustração: nove indústrias, três cards de blog e o fundo do hero. Cada uma ficou registrada em um manifesto com licença, autor, origem e hash, para que trocar um arquivo no futuro não signifique adivinhar de onde veio.
+
+A curadoria derrubou seis candidatas. Uma foto de globo aparecia duas vezes na mesma lista. Uma imagem com etiquetas legíveis competia com o texto do card. Uma cena de hospital sem relação com medicina. **Foto com texto legível é defeito de card, não detalhe de arte.**
+
+## A teia desenhada em cima da foto leu como colcha
+
+No dia seguinte veio a segunda tela. A ideia era uma seção de altura cheia com foto real de teia e, por cima, um grafo gerado: semente fixa, sete nós, oito arestas curvas e um ponto percorrendo o caminho em sete segundos. O desenho entra por compensação de traço com atraso escalonado, animando apenas transformação e opacidade. Quem pede menos movimento no sistema recebe o quadro final estático, sem transição.
+
+A rolagem também ganhou comportamento próprio: quando o gesto parava no meio do salto, a seção arremata a transição. Sem travar o evento de toque, porque engolir o gesto para acertar a animação é o tipo de solução que funciona na demonstração e falha no celular.
+
+A tela foi reprovada. A teia geométrica desenhada por cima da foto não leu como dado sobreposto: leu como colcha de linhas aleatórias. A correção, no commit `b18fee6d`, removeu 68 linhas de decoração e manteve 33. A arte passou a ser a própria foto, em opacidade .52, e por cima só o grafo: sete nós, oito arestas e o ponto que caminha. A lição é contraintuitiva: **a informação que eu queria valorizar era exatamente a que estava sobrando.**
+
+## O verde do checklist mentia por ordem de declaração
+
+A mesma auditoria que aprovou a tela reprovou os controles. Os chips de filtro da página de ferramentas tinham altura mínima declarada duas vezes no mesmo arquivo. Quarenta e quatro pixels primeiro, dezoito depois, e a segunda declaração ganhou por cascata. O alvo de toque de 44 pixels existia na intenção e não existia na tela. Os rótulos curtos ficavam com 39 pixels de largura, porque a regra media o texto e não o dedo.
+
+O termo do glossário era pior: media 32 por 17 pixels e já era um controle, com papel de botão declarado. Abria uma definição, então 17 pixels de altura significava acertar na mosca.
+
+A cura foi dar área sem quebrar o texto:
+
+```css
+.gloss-term {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  min-height: 44px;
+  margin: -13px -6px;
+  padding: 13px 6px;
+}
+```
+
+Preenchimento para crescer a área clicável, margem negativa para devolver o espaço ao fluxo da linha. O termo continua inline, o parágrafo não desloca, e o alvo de toque passa a existir de fato. A verificação não foi o checklist: foi a medição em viewport de 390 pixels, cobrindo 37 rotas, com zero problemas graves, médios e leves.
+
+## O que muda daqui para a frente
+
+Duas reprovações em dois dias deixaram um método, não uma tela. Primeiro: controle se prova por medida, não por intenção. Altura mínima escrito não é altura mínima aplicado quando outra declaração vem depois no mesmo arquivo. Segundo: decoração sobre material real compete com o material, e a régua é o que o leitor extrai em um segundo de olhar.
+
+O próximo passo é levar a mesma régua para as telas internas: mesmo manifesto para as imagens, mesma medição de alvo de toque por rota, e a mesma obrigação de justificar cada camada que fica por cima de uma foto. Tela que não sobrevive à medição não entra no ar.
