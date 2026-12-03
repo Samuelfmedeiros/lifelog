@@ -12,7 +12,7 @@ import { secretOk, sanitizeNota, slugFromPath, checkRate, MAX_NOTA } from '../..
  */
 
 describe('secretOk', () => {
-  let originalEnv
+  let originalEnv: NodeJS.ProcessEnv
 
   beforeEach(() => { originalEnv = { ...process.env }; })
   afterEach(() => { process.env = originalEnv })
@@ -109,8 +109,8 @@ describe('checkRate', () => {
 // Sem estes testes recusar.mjs ficava em 29.5% e o gate bloqueava por
 // cobertura < 50% (medido 14/11).
 
-const mockReqRec = ({ method = 'POST', auth = 'Bearer admin-secret', body = {}, ip = '10.0.0.9' } = {}) => {
-  const listeners = {}
+const mockReqRec = ({ method = 'POST', auth = 'Bearer admin-secret', body = {}, ip = '10.0.0.9' }: { method?: string; auth?: string; body?: Record<string, unknown>; ip?: string } = {}) => {
+  const listeners: Record<string, (arg?: string) => void> = {}
   const req = {
     method,
     headers: { authorization: auth, 'x-forwarded-for': ip },
@@ -147,24 +147,24 @@ async function rodarHandler({ reqArgs = {}, issueOk = true, fileOk = true } = {}
   const mod = await import('../../api/recusar.mjs')
   const res = mockResRec()
   // as vias fazem fetch/rede: stub global para nao sair da maquina
-  const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => {
+  const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation((async (url: string | URL | Request) => {
     const u = String(url)
     if (u.includes('/issues')) {
       return issueOk
-        ? { ok: true, status: 201, json: async () => ({ number: 7, html_url: 'https://github.com/o/r/issues/7' }) }
-        : { ok: false, status: 500, json: async () => ({}) }
+        ? Response.json({ number: 7, html_url: 'https://github.com/o/r/issues/7' }, { status: 201 })
+        : new Response('{}', { status: 500 })
     }
     return fileOk
-      ? { ok: true, status: 200, json: async () => ({}) }
-      : { ok: false, status: 500, json: async () => ({}) }
-  })
+      ? new Response('{}', { status: 200 })
+      : new Response('{}', { status: 500 })
+  }) as typeof fetch)
   await mod.default(mockReqRec(reqArgs), res)
   fetchSpy.mockRestore()
   return res
 }
 
 describe('handler — respostas de borda', () => {
-  let originalEnv
+  let originalEnv: NodeJS.ProcessEnv
   beforeEach(() => { originalEnv = { ...process.env } })
   afterEach(() => { process.env = originalEnv; vi.doUnmock('../../api/recusar.mjs') })
 
@@ -200,17 +200,17 @@ describe('handler — respostas de borda', () => {
     vi.resetModules()
     const mod = await import('../../api/recusar.mjs')
     const ip = `192.168.9.${Math.floor(Math.random() * 200)}`
-    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => ({
-      ok: true, status: 201,
-      json: async () => ({ number: 1, html_url: 'https://github.com/o/r/issues/1' }),
-    }))
-    let res
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation((async () => Response.json({
+      number: 1, html_url: 'https://github.com/o/r/issues/1',
+    }, { status: 201 })) as typeof fetch)
+    let res: ReturnType<typeof mockResRec> | undefined
     for (let i = 0; i < 40; i++) {
       res = mockResRec()
       await mod.default(mockReqRec({ body: { slug: 'x-post', nota: 'n' }, ip }), res)
     }
     fetchSpy.mockRestore()
-    expect(res.status).toHaveBeenCalledWith(429)
+    // res sempre atribuido: o for roda 40x e mockResRec() nao devolve undefined.
+      expect(res!.status).toHaveBeenCalledWith(429)
   })
 
   it('registra a recusa com sucesso (200) quando as vias respondem', async () => {
