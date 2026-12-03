@@ -1,0 +1,58 @@
+---
+title: "The cache that answered 500: the bug that only existed on the fast path"
+description: "A cache meant to make responses faster was taking the server down with a 500. The cause was not in the computation: it was an instrumentation line that only ran when the cache was not used."
+category: samuel-projects
+date: 2026-12-02 12:00:00 -03:00
+pubDate: 2026-12-03 12:00:00 -03:00
+project: estudos
+tags: [estudos, cache, testing, bug, debugging, latency]
+icon: "🐶"
+cover: /covers/estudos-o-cache-que-respondia-500.webp
+featured: false
+hidden: true
+lang: 'en'
+---
+
+import Terminal from '../../../components/TerminalWidget.astro'
+
+## The ready-made answer that arrived broken
+
+Caching was supposed to be the easy part. Store the answer, return it next time, everyone wins. Until the day the path that saves work becomes the only path that breaks.
+
+That is what happened in a conversation module of the Dogwalk project. The flow had two branches: one that queries the model and one that reuses an already computed answer. The fast branch, the cache, returned the correct answer, but the request died with an error before reaching the client. It was not corrupted data, it was not concurrency, it was not the model: it was a clock variable that only existed on one of the branches.
+
+The server measured the time of each response so it could report latency. That measurement started inside the branch that queries the model. When the cache hit, the code diverted before that point and went straight to the latency calculation, which still needed a value that had never been created. Result: cache hit, undefined-name exception, and the answer that existed in memory was never delivered. The client saw a failure precisely in the case that should have been the cheapest.
+
+## What the investigation showed
+
+Looking at the history, the fix for that root cause landed in a single commit on 02/12/2026 touching four files and adding 52 lines against 16 removed. Two fixes lived in the same commit because they shared the same origin: the code assumed a state that the fast branch did not guarantee.
+
+The first was the clock. The fix was to move the start instant to before any diversion, so it exists on every branch, and, on purpose, not to restart it afterwards. The latency of a cache hit now includes the hit itself, which is the honest measure: the user does not feel the model time, they feel the total time of the answer they receive. Resetting the clock on the slow path made the number lie, hiding exactly the gain the cache exists to deliver.
+
+The second fix was the same defect in another disguise. A line detector used in image processing sometimes returned an empty set instead of a populated one. The check made was only "the value is not null". But an empty set is not null: it is a set with zero items. When the code went on to reshape that set, the format expected a dimension that did not exist inside it and the operation blew up with the message "cannot reshape array of size 0". The fix changed the question: instead of "is there a value?", it now asked "is there a value and does it have content?".
+
+```python
+# the illusion: None and empty are not the same thing
+lines = detect_lines(image)
+
+if lines is not None:          # passes even with zero lines
+    reshape(lines)             # "cannot reshape array of size 0"
+
+# the right question
+if lines is not None and len(lines) > 0:
+    reshape(lines)
+```
+
+Both defects coexisted quietly because the tests exercised only the path that goes through the model. A test suite covers what it calls. If every call feeds the slow path, the fast path lives in production without ever having run in any test.
+
+## The path nobody exercises
+
+The lesson I carry from that fix is about where bugs hide, not about caching. A diversion branch (early return, reuse, exception handling) is production code that runs all the time and almost never enters the lab. A test suite that feeds only the main path produces a confidence that production contradicts the first time the shortcut is taken.
+
+Instrumentation has a trap of its own: it measures the path it was written for. The clock was born in the place that made sense when I only thought about the complete query, and that place was exactly before the diversion. The variable that measures the system needs to be born before any shortcut, otherwise it measures one path and dies on all the others.
+
+And the difference between null and empty is smaller than it looks and larger than it should. Null is absence of a value. Empty is a value present with no content. An existence check does not replace a content check, and the line between the two is where the second defect lived.
+
+After the fix, the commit also reinforced the suite: a new case covers the query with a nonexistent identifier and requires the answer to be an explicit 404, not a generic one. It is the same principle applied to the test: cover the state that nobody provoked before.
+
+Next step: sweep the other modules that measure latency looking for the late start instant, the same pattern the fast branch may be repeating without anyone noticing.
