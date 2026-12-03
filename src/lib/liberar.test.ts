@@ -175,7 +175,7 @@ type Oculto = { path: string }
 
 async function chamaComCommits({ body, fs }: { body: Record<string, unknown>; fs?: Record<string, string> }) {
   const res = mockRes()
-  const commitFiles = vi.fn(async (_files: { files?: unknown[] } | undefined) => ({ commit: 'abc1234' }))
+  const commitFiles = vi.fn(async () => ({ commit: 'abc1234' }))
   // injeta o committer trocando o modulo ocultos-core
   vi.doMock('../../scripts/ocultos-core.mjs', () => ({
     flipHidden: (raw: string) => {
