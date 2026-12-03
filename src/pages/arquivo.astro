@@ -2,19 +2,19 @@
 import BaseLayout from '../layouts/BaseLayout.astro';
 import ProjectIcon from '../components/ProjectIcon.astro';
 import TagCloud from '../components/TagCloud.astro';
-import { getCollection } from 'astro:content';
+import { getCollection, type CollectionEntry } from 'astro:content';
 
-const locale = 'pt';
+const locale = 'pt' as 'pt' | 'en';
 const allPosts = await getCollection('posts');
 const posts = allPosts.filter(p => !p.data.hidden && !p.id.startsWith('en/'));
 posts.sort((a, b) => b.data.date.getTime() - a.data.date.getTime());
 
 // Group by year
-const byYear = new Map();
+const byYear = new Map<string, Array<CollectionEntry<'posts'>>>();
 for (const post of posts) {
   const year = post.data.date.getFullYear().toString();
   if (!byYear.has(year)) byYear.set(year, []);
-  byYear.get(year).push(post);
+  byYear.get(year)?.push(post);
 }
 const years = [...byYear.keys()].sort().reverse();
 
@@ -62,7 +62,7 @@ const totalLabel = locale === 'en' ? `${posts.length} posts total` : `${posts.le
     <section class="mb-10">
       <h2 class="text-xl font-bold mb-4" style="color: var(--color-accent)">{year}</h2>
       <div class="space-y-2">
-        {byYear.get(year).map((post) => (
+        {byYear.get(year)?.map((post) => (
           <a
             href={`/post/${post.id}`}
             class="flex items-center gap-3 p-3 rounded-lg text-sm hover:opacity-80 transition no-underline!"

@@ -82,8 +82,14 @@ test.describe('/ocultos', () => {
 
     await expect(response.status()).toBe(200);
 
-    const cookies = response.cookies();
-    const sessionCookie = cookies.find(c => c.name === 'lifelog_ocultos');
+    // astro check resolve response como APIResponse<any> (sem .cookies no tipo);
+    // em runtime @playwright/test tem o metodo. Cast explicito preserva a semantica.
+    const cookies = (
+      response as unknown as {
+        cookies: () => Array<{ name: string; value: string; maxAge?: number }>;
+      }
+    ).cookies();
+    const sessionCookie = cookies.find((c) => c.name === 'lifelog_ocultos');
 
     expect(sessionCookie).toBeDefined();
     expect(sessionCookie!.value).toContain('lifelog-ocultos-v1');
@@ -192,7 +198,9 @@ test.describe('Verificacao de ocultos no frontend', () => {
       expect(Object.prototype.hasOwnProperty.call(post, 'cover')).toBe(true);
     }
     // o caso concreto que motivou o fix: post oculto COM capa declarada
-    const comCapa = posts.filter((p) => p.cover && p.cover.startsWith('/covers/'));
+    const comCapa = (posts as Array<{ cover?: string }>).filter(
+      (p) => p.cover && p.cover.startsWith('/covers/')
+    );
     expect(comCapa.length).toBeGreaterThan(0);
   });
 

@@ -350,7 +350,7 @@ test.describe('Filtros', () => {
     expect(count).toBeGreaterThanOrEqual(dogwalkCount);
 
     const titles = await visiblePostTitles(page);
-    expect(titles.some(t => t.toLowerCase().includes('dogwalk'))).toBeTruthy();
+    expect(titles.some((t: string) => t.toLowerCase().includes('dogwalk'))).toBeTruthy();
   });
 
   test('filtro de projeto "Arachne" mostra posts corretos', async ({ page }) => {
@@ -474,7 +474,10 @@ test.describe('Responsivo (Mobile)', () => {
     await goto('/');
     await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
     expect(await page.getByRole('article').count()).toBe(POSTS.length);
-    const w = await page.getByRole('article').first().evaluate(el => el.offsetWidth);
+    const w = await page
+      .getByRole('article')
+      .first()
+      .evaluate((el: HTMLElement) => el.offsetWidth);
     expect(w).toBeGreaterThan(300);
   });
 
@@ -489,7 +492,9 @@ test.describe('Responsivo (Mobile)', () => {
     await goto('/post/primeiros-passos-infra-dogwalk/');
     await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
     await expect(page.locator('.prose')).toBeVisible();
-    const w = await page.locator('.prose').evaluate(el => el.offsetWidth);
+    const w = await page
+      .locator('.prose')
+      .evaluate((el: HTMLElement) => el.offsetWidth);
     expect(w).toBeGreaterThan(250);
   });
 

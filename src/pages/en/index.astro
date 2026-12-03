@@ -5,22 +5,23 @@ import DateSeparator from '../../components/DateSeparator.astro';
 import FilterBar from '../../components/FilterBar.astro';
 import StoreExitBlock from '../../components/StoreExitBlock.astro';
 import { getCollection } from 'astro:content';
+import type { CollectionEntry } from 'astro:content';
 
-const locale = 'en';
+const locale = 'en' as const;
 const allPosts = await getCollection('posts');
-const posts = allPosts.filter(p => !p.data.hidden && p.id.startsWith('en/'));
-const sortDate = (p) => p.data.pubDate?.getTime() || p.data.date.getTime();
-posts.sort((a, b) => sortDate(b) - sortDate(a));
+const posts = allPosts.filter((p: CollectionEntry<'posts'>) => !p.data.hidden && p.id.startsWith('en/'));
+const sortDate = (p: CollectionEntry<'posts'>) => p.data.pubDate?.getTime() || p.data.date.getTime();
+posts.sort((a: CollectionEntry<'posts'>, b: CollectionEntry<'posts'>) => sortDate(b) - sortDate(a));
 
 // Search index: build at compile time
-const searchIndex = posts.filter(p => !p.data.hidden).map(p => ({
+const searchIndex = posts.filter((p: CollectionEntry<'posts'>) => !p.data.hidden).map((p: CollectionEntry<'posts'>) => ({
   id: p.id, slug: p.id.replace(/^(en\/)?/, ''),
   title: p.data.title, description: p.data.description,
   tags: p.data.tags, project: p.data.project,
   date: (p.data.pubDate || p.data.date).toISOString().slice(0, 10),
 }));
 
-const grouped = [];
+const grouped: Array<{ date: Date; posts: Array<CollectionEntry<'posts'>> }> = [];
 const dateMap = new Map();
 for (const post of posts) {
   const groupDate = post.data.pubDate || post.data.date;
@@ -34,16 +35,16 @@ for (const [, dayPosts] of dateMap) {
   grouped.push({ date: dayPosts[0].data.pubDate || dayPosts[0].data.date, posts: dayPosts });
 }
 
-const getPubDate = (p) => p.data.pubDate || p.data.date;
-const years = [...new Set(posts.map(p => getPubDate(p).getFullYear().toString()))].sort().reverse();
+const getPubDate = (p: CollectionEntry<'posts'>) => p.data.pubDate || p.data.date;
+const years = [...new Set(posts.map((p: CollectionEntry<'posts'>) => getPubDate(p).getFullYear().toString()))].sort().reverse();
 
 // Projetos que têm posts
-const availableProjects = [...new Set(posts.map(p => p.data.project).filter(Boolean))];
+const availableProjects = [...new Set(posts.map((p: CollectionEntry<'posts'>) => p.data.project).filter(Boolean))];
 
 const t = (await import('../../lib/i18n')).getTranslations(locale);
 const subtitleHtml = 'The learning journey of <strong style="color: var(--color-accent)">Samuel Medeiros</strong>';
-const emptyMsg = locale === 'en' ? 'No posts found' : 'Nenhum post encontrado';
-const emptyHint = locale === 'en' ? 'Try changing the filters' : 'Tenta mudar os filtros';
+const emptyMsg = 'No posts found';
+const emptyHint = 'Try changing the filters';
 ---
 
 <BaseLayout title={t.home.title} description={t.home.description} locale={locale}>
@@ -66,7 +67,7 @@ const emptyHint = locale === 'en' ? 'Try changing the filters' : 'Tenta mudar os
       <>
         <DateSeparator date={group.date} />
         <div class="flex flex-wrap justify-center gap-6">
-          {group.posts.map((post, i) => (
+          {group.posts.map((post, i: number) => (
             <PostCard
               title={post.data.title}
               description={post.data.description}

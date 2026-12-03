@@ -29,7 +29,7 @@ const FREEZE_ANIM = `
 const maskVivo = (page: any) => [page.locator('.timeline')];
 
 async function setupVRT(page: any, theme: 'dark' | 'light') {
-  await page.addInitScript((t) => localStorage.setItem('lifelog-theme', t), theme);
+  await page.addInitScript((t: string) => localStorage.setItem('lifelog-theme', t), theme);
   await page.addInitScript(() => {
     const style = document.createElement('style');
     style.textContent = FREEZE_ANIM;

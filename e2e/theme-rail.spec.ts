@@ -49,7 +49,9 @@ test.describe('Theme Rail', () => {
   test('theme button toggles dark/light', async ({ page }) => {
     const html = page.locator('html');
     const themeBtn = page.getByLabel('Alternar tema');
-    const initial = await html.getAttribute('data-theme');
+    // getAttribute devolve string|null; se o atributo nao existir o teste DEVE falhar,
+    // por isso '' em vez de encobrir com um valor inventado.
+    const initial = (await html.getAttribute('data-theme')) ?? '';
     const target = initial === 'dark' ? 'light' : 'dark';
 
     await themeBtn.click();
@@ -122,13 +124,15 @@ test.describe('Theme Rail', () => {
   test('localStorage persists theme after reload', async ({ page }) => {
     const html = page.locator('html');
     const themeBtn = page.getByLabel('Alternar tema');
-    const initial = await html.getAttribute('data-theme');
+    // getAttribute devolve string|null; se o atributo nao existir o teste DEVE falhar,
+    // por isso '' em vez de encobrir com um valor inventado.
+    const initial = (await html.getAttribute('data-theme')) ?? '';
     const target = initial === 'dark' ? 'light' : 'dark';
 
     await themeBtn.click();
     await expect(html).toHaveAttribute('data-theme', target, { timeout: 3000 });
 
-    const temaApos = await html.getAttribute('data-theme');
+    const temaApos = (await html.getAttribute('data-theme')) ?? '';
 
     await page.reload();
     await page.waitForLoadState('networkidle');

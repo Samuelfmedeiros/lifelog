@@ -85,7 +85,7 @@ describe('flipHidden', () => {
 });
 
 describe('removePosts', () => {
-  const posts = [
+  const posts: Array<{ path: string }> = [
     { path: 'foo.mdx' },
     { path: 'en/foo.mdx' },
     { path: 'en/en-foo.mdx' },
@@ -93,7 +93,7 @@ describe('removePosts', () => {
   ];
 
   it('remove o par PT+EN e preserva os outros', () => {
-    const r = removePosts(posts, ['foo.mdx', 'en/foo.mdx']);
+    const r: Array<{ path: string }> = removePosts(posts, ['foo.mdx', 'en/foo.mdx']);
     expect(r.map((p) => p.path)).toEqual(['en/en-foo.mdx', 'outro.mdx']);
   });
 
@@ -128,12 +128,23 @@ function stubGhFetch({
   commitStatus = 201,
   patchStatus = 200,
 } = {}) {
-  const calls = [];
-  const fetchMock = vi.fn(async (url, opts = {}) => {
-    const method = opts.method || 'GET';
-    const body = opts.body ? JSON.parse(opts.body) : null;
-    calls.push({ url: String(url), method, body, headers: opts.headers });
-    const mk = (status, data) => ({ status, json: async () => data });
+  interface GhCall {
+    url: string;
+    method: string;
+    body: Record<string, unknown> | null;
+    headers: Record<string, string>;
+  }
+  const calls: GhCall[] = [];
+  /** corpo de uma chamada especifica, sem o 'possibly undefined' do find */
+  const callBody = (pred: (x: GhCall) => boolean): Record<string, unknown> =>
+    (calls.find((x) => pred(x))?.body ?? {}) as Record<string, unknown>;
+  const fetchMock = vi.fn(
+    async (u: string | URL | Request, opts: { method?: string; body?: string; headers?: unknown } = {}) => {
+      const url = String(u);
+      const method = opts.method || 'GET';
+      const body = opts.body ? JSON.parse(opts.body) : null;
+      calls.push({ url, method, body, headers: (opts.headers ?? {}) as Record<string, string> });
+      const mk = (status: number, data: unknown) => ({ status, json: async () => data });
     if (method === 'PATCH' && url.includes('/git/refs/heads/')) return mk(patchStatus, {});
     if (method === 'GET' && url.includes('/git/ref/heads/')) return mk(refStatus, { object: { sha: 'refsha' } });
     if (method === 'GET' && url.includes('/git/commits/')) return mk(baseCommitStatus, { tree: { sha: 'basesha' } });
@@ -141,7 +152,8 @@ function stubGhFetch({
     if (method === 'POST' && url.includes('/git/trees')) return mk(treeStatus, { sha: 'newtree' });
     if (method === 'POST' && url.includes('/git/commits')) return mk(commitStatus, { sha: 'commitsha' });
     if (method === 'GET' && url.includes('/contents/')) {
-      const m = String(url).match(/\/contents\/(.+?)(?:\?|$)/);
+      const m = url.match(/\/contents\/(.+?)(?:\?|$)/);
+      if (!m) return mk(404, {});
       const path = decodeURIComponent(m[1]);
       if (path === 'boom.mdx') return mk(500, {});
       if (path === 'src/content/posts/foo.mdx') return mk(200, { sha: 'sha123', content: Buffer.from('conteudo foo').toString('base64') });
@@ -150,12 +162,12 @@ function stubGhFetch({
     return mk(500, {});
   });
   vi.stubGlobal('fetch', fetchMock);
-  return { fetchMock, calls };
+  return { fetchMock, calls, callBody };
 }
 
 describe('createGithubCommitter (Git Data API)', () => {
   it('getFile: 200 decodifica base64 e leva o header Bearer', async () => {
-    const { calls } = stubGhFetch();
+    const { calls, callBody } = stubGhFetch();
     const c = createGithubCommitter({ token: 'tok', owner: 'me', repo: 'r' });
     const r = await c.getFile('src/content/posts/foo.mdx');
     expect(r).toEqual({ present: true, sha: 'sha123', content: 'conteudo foo' });
@@ -177,7 +189,7 @@ describe('createGithubCommitter (Git Data API)', () => {
   });
 
   it('commitFiles: sequência ref → commit → blobs → tree → commit → PATCH num único commit', async () => {
-    const { calls } = stubGhFetch();
+    const { calls, callBody } = stubGhFetch();
     const c = createGithubCommitter({ token: 'tok', owner: 'me', repo: 'r', branch: 'main' });
     const result = await c.commitFiles({
       message: 'msg',
@@ -189,19 +201,19 @@ describe('createGithubCommitter (Git Data API)', () => {
     expect(result).toEqual({ commit: 'commitsha', tree: 'newtree', base: 'refsha' });
     expect(calls[0].url).toContain('/git/ref/heads/main');
     expect(calls[1].url).toContain('/git/commits/refsha');
-    expect(calls.filter((x) => x.url.includes('/git/blobs')).map((x) => x.body)).toEqual([
+    expect(calls.filter((x) => String(x.url).includes('/git/blobs')).map((x) => x.body)).toEqual([
       { content: 'A', encoding: 'utf-8' },
       { content: 'B', encoding: 'utf-8' },
     ]);
-    const tree = calls.find((x) => x.url.includes('/git/trees')).body;
+    const tree = callBody((x) => String(x.url).includes('/git/trees'));
     expect(tree.base_tree).toBe('basesha');
     expect(tree.tree).toEqual([
       { path: 'a.mdx', mode: '100644', type: 'blob', sha: 'blobsha' },
       { path: 'b.mdx', mode: '100644', type: 'blob', sha: 'blobsha' },
     ]);
-    const commit = calls.find((x) => x.method === 'POST' && x.url.includes('/git/commits')).body;
+    const commit = callBody((x) => x.method === 'POST' && String(x.url).includes('/git/commits'));
     expect(commit).toEqual({ message: 'msg', tree: 'newtree', parents: ['refsha'] });
-    const patch = calls.find((x) => x.method === 'PATCH');
+    const patch = calls.find((x) => x.method === 'PATCH')!;
     expect(patch.url).toContain('/git/refs/heads/main');
     expect(patch.body).toEqual({ sha: 'commitsha', force: false });
   });
@@ -210,7 +222,7 @@ describe('createGithubCommitter (Git Data API)', () => {
     const { calls } = stubGhFetch({ refStatus: 404 });
     const c = createGithubCommitter({ token: 'tok', owner: 'me', repo: 'r' });
     await expect(c.commitFiles({ message: 'm', files: [{ path: 'a', content: 'A' }] })).rejects.toMatchObject({ status: 404, message: 'ref HTTP 404' });
-    expect(calls.filter((x) => x.url.includes('/git/blobs'))).toHaveLength(0);
+    expect(calls.filter((x) => String(x.url).includes('/git/blobs'))).toHaveLength(0);
   });
 
   it('commitFiles: PATCH 422 marca moved (main andeu — chamador re-busca e refaz)', async () => {

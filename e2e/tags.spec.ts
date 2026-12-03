@@ -28,7 +28,7 @@ function parseFrontmatter(content: string): Record<string, any> {
       v = v
         .slice(1, -1)
         .split(',')
-        .map((s) => s.trim().replace(/^["']|["']$/g, ''))
+        .map((s: string) => s.trim().replace(/^["']|["']$/g, ''))
         .filter(Boolean);
     }
     if (v === 'true') v = true;

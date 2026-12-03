@@ -4,8 +4,9 @@
 // ANTES de liberar. NÃO linkada em lugar nenhum (obscuridade, como o /ocultos).
 import PostLayout from '../../../../components/PostLayout.astro';
 import { getCollection } from 'astro:content';
+import type { CollectionEntry } from 'astro:content';
 
-const locale = 'pt';
+const locale = 'pt' as const;
 
 // So os pares com ALGUM lado oculto. Antes gerava um preview para cada uma das
 // ~227 postagens publicadas (455 paginas no build) — duplicata inutil, e o que
@@ -14,12 +15,12 @@ const locale = 'pt';
 export async function getStaticPaths() {
   const allPosts = await getCollection('posts');
   const baseOculta = new Set(
-    allPosts.filter((p) => p.data.hidden).map((p) => p.id.replace(/^en\//, '')),
+    allPosts.filter((p: CollectionEntry<'posts'>) => p.data.hidden).map((p: CollectionEntry<'posts'>) => p.id.replace(/^en\//, '')),
   );
   const posts = allPosts.filter(
-    (p) => !p.id.startsWith('en/') && baseOculta.has(p.id.replace(/^en\//, '')),
+    (p: CollectionEntry<'posts'>) => !p.id.startsWith('en/') && baseOculta.has(p.id.replace(/^en\//, '')),
   );
-  return posts.map((post) => ({
+  return posts.map((post: CollectionEntry<'posts'>) => ({
     params: { slug: post.id },
     props: { post },
   }));
@@ -35,13 +36,13 @@ const projectLabels = {
 
 // Get prev/next posts (same locale, published only)
 const allPosts = await getCollection('posts');
-const localePosts = allPosts.filter(p => !p.data.hidden && (p.data.lang || 'pt') === locale);
-localePosts.sort((a, b) => {
+const localePosts = allPosts.filter((p: CollectionEntry<'posts'>) => !p.data.hidden && (p.data.lang || 'pt') === locale);
+localePosts.sort((a: CollectionEntry<'posts'>, b: CollectionEntry<'posts'>) => {
   const aSort = (a.data.pubDate || a.data.date).getTime();
   const bSort = (b.data.pubDate || b.data.date).getTime();
   return bSort - aSort;
 });
-const currentIndex = localePosts.findIndex(p => p.id === post.id);
+const currentIndex = localePosts.findIndex((p: CollectionEntry<'posts'>) => p.id === post.id);
 const prevPost = currentIndex < localePosts.length - 1 ? localePosts[currentIndex + 1] : null;
 const nextPost = currentIndex > 0 ? localePosts[currentIndex - 1] : null;
 
@@ -49,15 +50,15 @@ const readingTime = Math.max(1, Math.ceil((post.body?.length || 0) / 1000));
 
 // Contraparte do preview no outro idioma (mesma regra do post publico: nome do
 // arquivo, senao par unico por pubDate+project — 11 slugs sao traduzidos).
-const other = allPosts.filter((p) => (locale === 'en' ? !p.id.startsWith('en/') : p.id.startsWith('en/')));
+const other = allPosts.filter((p: CollectionEntry<'posts'>) => !p.id.startsWith('en/'));
 const baseId = post.id.replace(/^en\//, '');
-const oSameName = other.find((p) => p.id.replace(/^en\//, '') === baseId);
-const oSameMeta = other.filter((p) =>
+const oSameName = other.find((p: CollectionEntry<'posts'>) => p.id.replace(/^en\//, '') === baseId);
+const oSameMeta = other.filter((p: CollectionEntry<'posts'>)=>
   (p.data.pubDate || p.data.date).getTime() === (post.data.pubDate || post.data.date).getTime() &&
   p.data.project === post.data.project);
 const partner = oSameName ?? (oSameMeta.length === 1 ? oSameMeta[0] : null);
 const alternatePath = partner
-  ? `/ocultos/preview/${locale === 'en' ? 'pt' : 'en'}/${partner.id.replace(/^en\//, '')}/`
+  ? `/ocultos/preview/pt/${partner.id.replace(/^en\//, '')}/`
   : null;
 
 ---

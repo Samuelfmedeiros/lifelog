@@ -8,8 +8,8 @@ import { getCollection } from 'astro:content';
 
 const locale = 'pt';
 const allPosts = await getCollection('posts');
-const posts = allPosts.filter(p => !p.data.hidden && !p.id.startsWith('en/'));
-const sortDate = (p) => p.data.pubDate?.getTime() || p.data.date.getTime();
+const posts = allPosts.filter((p: typeof allPosts[number]) => !p.data.hidden && !p.id.startsWith('en/'));
+const sortDate = (p: typeof allPosts[number]) => p.data.pubDate?.getTime() || p.data.date.getTime();
 posts.sort((a, b) => sortDate(b) - sortDate(a));
 
 // Search index: build at compile time
@@ -20,7 +20,7 @@ const searchIndex = posts.filter(p => !p.data.hidden).map(p => ({
   date: (p.data.pubDate || p.data.date).toISOString().slice(0, 10),
 }));
 
-const grouped = [];
+const grouped: Array<{ date: Date; posts: typeof allPosts }> = [];
 const dateMap = new Map();
 for (const post of posts) {
   const groupDate = post.data.pubDate || post.data.date;
@@ -34,8 +34,8 @@ for (const [, dayPosts] of dateMap) {
   grouped.push({ date: dayPosts[0].data.pubDate || dayPosts[0].data.date, posts: dayPosts });
 }
 
-const getPubDate = (p) => p.data.pubDate || p.data.date;
-const years = [...new Set(posts.map(p => getPubDate(p).getFullYear().toString()))].sort().reverse();
+const getPubDate = (p: typeof allPosts[number]) => p.data.pubDate || p.data.date;
+const years = [...new Set(posts.map(p => getPubDate(p as typeof posts[number]).getFullYear().toString()))].sort().reverse();
 
 // Projetos que têm posts
 const availableProjects = [...new Set(posts.map(p => p.data.project).filter(Boolean))];
@@ -64,7 +64,7 @@ const subtitleHtml = 'A jornada de aprendizado de <strong style="color: var(--co
       <>
         <DateSeparator date={group.date} />
         <div class="flex flex-wrap justify-center gap-6">
-          {group.posts.map((post, i) => (
+          {group.posts.map((post, i: number) => (
             <PostCard
               title={post.data.title}
               description={post.data.description}

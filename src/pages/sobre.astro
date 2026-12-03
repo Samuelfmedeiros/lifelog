@@ -4,7 +4,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 import TerminalWidget from '../components/TerminalWidget.astro';
 import { getCollection } from 'astro:content';
 
-const locale = 'pt';
+const locale = 'pt' as const;
 const allPosts = await getCollection('posts');
 const posts = allPosts.filter(p => !p.data.hidden && !p.id.startsWith('en/'));
 const totalPosts = posts.length;
@@ -12,10 +12,10 @@ const projects = [...new Set(posts.map(p => p.data.project))].length;
 const firstDate = posts.reduce((earliest, p) => p.data.date < earliest ? p.data.date : earliest, new Date());
 
 const t = (await import('../lib/i18n')).getTranslations(locale);
-const statsPosts = locale === 'en' ? 'Posts' : 'Posts';
-const statsProjects = locale === 'en' ? 'Projects' : 'Projetos';
-const statsSince = locale === 'en' ? 'Since' : 'Desde';
-const linksTitle = locale === 'en' ? 'Links' : 'Links';
+const statsPosts = 'Posts';
+const statsProjects = 'Projetos';
+const statsSince = 'Desde';
+const linksTitle = 'Links';
 ---
 
 <BaseLayout title={t.about.title} description={t.about.description} locale={locale}>
@@ -28,7 +28,7 @@ const linksTitle = locale === 'en' ? 'Links' : 'Links';
 
       <hr style="border-color: var(--color-border); margin: 2rem 0;" />
 
-      <h2 class="text-xl font-bold" style="color: var(--color-heading)">{locale === 'en' ? 'Statistics' : 'Estatísticas'}</h2>
+      <h2 class="text-xl font-bold" style="color: var(--color-heading)">Estatísticas</h2>
       <div class="grid grid-cols-3 gap-4 my-6">
         <div class="p-4 rounded-xl text-center" style="background: var(--color-bg-card); border: 1px solid var(--color-border);">
           <p class="text-2xl font-bold" style="color: var(--color-accent)">{totalPosts}</p>

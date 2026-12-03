@@ -9,8 +9,17 @@ const PREVIEW_PORT = (() => {
   try { return new URL(PREVIEW_URL).port || '4321'; } catch { return '4321'; }
 })();
 
+// 03/12/2026 — testDir precisa ser a pasta DESTA config, nao o cwd.
+// Com `.` o Playwright resolvia a raiz do repo quando era chamado como
+// `playwright test --config e2e/playwright.config.ts` (que e o que o
+// package.json `test` faz): globava o repo inteiro, pegava os `*.test.ts`
+// do vitest (src/lib/tag-vocab.test.ts etc.), que nao tem os globais
+// `describe/it` do vitest, e morria na COLETA com "Total: 0 tests in 0
+// files". A metade E2E do `pnpm test` nunca rodava — nenhum teste era
+// executado e o exit code ainda era != 0, entao o CI (que passa `"$spec"`
+// explicito no loop de deploy.yml) nunca viu.
 export default defineConfig({
-  testDir: '.',
+  testDir: new URL('.', import.meta.url).pathname,
   // 13/09/2026: 20s nao suportava o preview sob carga (net::ERR_ABORTED em
   // vrt/a11y/lifelog). Gate passou a bloquear de verdade, entao o tempo tem que
   // ser suficiente pra ser sinal confiavel — nao mascara de flakiness.

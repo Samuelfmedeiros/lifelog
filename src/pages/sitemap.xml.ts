@@ -10,7 +10,7 @@ export async function GET(context: APIContext) {
   const allPosts = await getCollection('posts');
   const posts = allPosts.filter(p => !p.data.hidden);
 
-  const urls = [
+  const urls: Array<{ loc: string; lastmod?: string; changefreq: string; priority: string }> = [
     { loc: '/', changefreq: 'weekly', priority: '1.0' },
     { loc: '/arquivo/', changefreq: 'weekly', priority: '0.8' },
     { loc: '/sobre/', changefreq: 'monthly', priority: '0.5' },
