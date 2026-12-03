@@ -20,6 +20,21 @@ interface PostData {
   project: string;
 }
 
+// 03/12/2026: o parser simplificado abaixo nao desescapa YAML. Um titulo escrito
+// `title: "...no \\\"feito\\\" do agente"` chega ao teste com os backslashes
+// literais, enquanto o HTML servido (<title>) recebe o valor JA desescapado pelo
+// YAML de verdade. Resultado: `normalizeTitle(post.title)` mantinha `\\"` e o
+// toContain reprovava posts CORRETOS (medido: 2 posts, 3 retries cada, CI vermelho
+// em main 46936335885). Espelha o que o YAML double-quoted faz: \\ -> \ , \" -> ".
+function unescapeYamlDouble(value: string): string {
+  return value.replace(/\\(.)/gs, (_m, c: string) => {
+    if (c === 'n') return '\n';
+    if (c === 't') return '\t';
+    if (c === 'r') return '\r';
+    return c;
+  });
+}
+
 function parseFrontmatter(content: string): Record<string, any> {
   // Normaliza CRLF (\r\n) -> LF (\n) — os .mdx do repo usam CRLF e a
   // regex /^---\n.../ só casa com LF. Sem isso frontmatter inteiro vira
@@ -32,7 +47,9 @@ function parseFrontmatter(content: string): Record<string, any> {
     const kv = line.match(/^(\w+):\s*(.+)$/);
     if (kv) {
       let val: any = kv[2].trim();
-      if (val.startsWith('"') && val.endsWith('"')) val = val.slice(1, -1);
+      // aspas duplas do YAML carregam escapes (\\ e \"); sem desescapar, o titulo
+      // do teste divergia do <title> servido e o post reprovava sem estar errado.
+      if (val.startsWith('"') && val.endsWith('"')) val = unescapeYamlDouble(val.slice(1, -1));
       if (val.startsWith("'") && val.endsWith("'")) val = val.slice(1, -1);
       if (val === 'true') val = true;
       if (val === 'false') val = false;
@@ -40,6 +57,20 @@ function parseFrontmatter(content: string): Record<string, any> {
     }
   }
   return fm;
+}
+
+// Título do frontmatter e `<title>` servido passam por escapes diferentes:
+// no MDX a aspa pode chegar como `\"`, no HTML pode vir `"`. Sem
+// normalizar, um post correto reprova no e2e (medido em 02/12/2026).
+function normalizeTitle(value: string): string {
+  return value
+    .replace(/&quot;/g, '"')
+    .replace(/&#34;/g, '"')
+    .replace(/&amp;/g, '&')
+    .replace(/\\(["'`])/g, '$1')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
 }
 
 function loadPosts(dir: string = POSTS_DIR): PostData[] {
@@ -155,7 +186,7 @@ test.describe('Páginas de Posts', () => {
 
       // Título da página — check that page title contains the post title
       const pageTitle = await page.title();
-      expect(pageTitle.toLowerCase()).toContain(post.title.toLowerCase());
+      expect(normalizeTitle(pageTitle)).toContain(normalizeTitle(post.title));
 
       // Header do post
       await expect(page.locator('article[data-project]')).toBeVisible();
