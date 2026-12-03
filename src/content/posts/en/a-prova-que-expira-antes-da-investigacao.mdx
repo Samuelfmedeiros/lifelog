@@ -1,0 +1,60 @@
+---
+title: "The proof that expires before the investigation arrives"
+description: "A night-time outage stayed unexplained because the system history only reached back a few hours. Today that same history holds 294 MB: the problem was never missing logs, it is the window they can still cover."
+date: 2026-11-21 03:10:00 -03:00
+pubDate: 2026-12-03 17:05:00 -03:00
+project: seguranca
+tags: [seguranca, monitoring, audit, security, defense-in-depth]
+cover: /covers/a-prova-que-expira-antes-da-investigacao.webp
+featured: false
+hidden: true
+lang: 'en'
+---
+
+## The history said nothing had happened
+
+After a night of instability, the first thing you do is open the system history and ask what happened. The query returned **empty**. It did not return an error: it returned no lines. And the conclusion that arrives on its own is the most comfortable one: if there is no record, there was no event.
+
+The conclusion was wrong, and the mistake was methodological. That machine's history only reached back a few hours. The window covering the whole night, the one that mattered, had already been discarded. Empty did not mean "nothing happened". It meant "the evidence no longer exists". The two sentences lead in opposite directions, and the tool delivers both with the same face: zero lines.
+
+This is the kind of defect that breaks nothing when it happens. Nobody gets an alert. No test fails. It only shows up when someone needs to investigate, and by then the information is already gone.
+
+## What the measurement showed
+
+In November I measured the state twice, and both measurements tell the same story from opposite sides.
+
+In the first one, the system journal reached only a few hours back: asking for yesterday's interval returned empty, and the investigation of a night-time outage ended with its cause marked as **not verifiable**. That was not lazy analysis: there was nothing to analyse.
+
+In today's measurement, the same journal takes up **294 MB** and holds **556,938 lines over the last 24 hours**. Healthy volume, a declared retention of thirty days, a one-gigabyte ceiling. In other words: today there is evidence to spare, and the earlier defect was not "missing logs" — it was the effective window, which depends on how much fits before rotation discards what is old.
+
+The mechanism is simple and worth taking apart. The journal is **rotational**: it writes to files and discards the oldest ones when the total exceeds the volume ceiling or when age passes the retention. Whenever disk gets tight, an emergency routine lowers the ceiling, and the consequence is that the window shrinks from days to hours without anyone asking for it. The discard event is not noisy. No line is lost with an alarm; it is simply no longer there.
+
+```python
+import subprocess
+
+output = subprocess.run(
+    ["journalctl", "--since", "yesterday", "--no-pager"],
+    capture_output=True, text=True,
+).stdout.splitlines()
+
+if not output:
+    # empty here means one of two things:
+    #   (a) no event happened in the interval
+    #   (b) the evidence for the interval already expired
+    # the two are indistinguishable without measuring the covered window
+    raise SystemExit("NOT VERIFIABLE: measure retention before concluding")
+```
+
+The wheel that protects the disk is the same one that erases the proof. It is right to do what it does: a host with a full disk stops serving, and that is worse than losing old log. What was missing was the operator knowing **how far back he can still look**.
+
+## What this changes
+
+The first change is vocabulary. Before, the sentence was "no event occurred". Now it is "I found no event in the covered window, and the window covers X hours". The second sentence is honest and verifiable; the first is a claim with no basis, and it is exactly the kind of claim an investigator cannot make.
+
+The second change is responsibility. Measuring the real reach now happens before any conclusion: knowing how many hours the journal covers today is part of the investigation, not an infrastructure detail. If the window is smaller than the interval under investigation, the post-mortem result is **not verifiable**, not "no occurrence".
+
+The third is design. Retention stopped being a forgotten parameter and became a declared trade-off: disk spent on evidence is disk not serving anything else. The defensive value of retention shows up precisely on the day you need to investigate, and on that day you cannot travel back in time and raise it.
+
+## Next step
+
+What is missing closes the loop from the other side: instead of only measuring the window once an incident exists, measure it continuously and warn when coverage drops below the minimum investigation interval. Evidence that expires silently is still evidence lost; the difference is that, with the measurement beforehand, the investigator arrives already knowing what he can count on.
