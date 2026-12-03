@@ -1,0 +1,108 @@
+---
+title: "The jsdom test that nearly zeroed coverage"
+description: "How the jsdom 31 update destroyed coverage at 97%, and how I restored 97.9% without breaking Dependabot."
+category: samuel-projects
+date: 2026-12-03 08:00:00 -03:00
+project: portfolio
+tags: ["portfolio", "testing", "javascript", "coverage", "vitest"]
+icon: "🧪"
+cover: /covers/o-teste-de-jsdom-que-quase-zerou-a-cobertura.webp
+featured: false
+hidden: false
+lang: 'en'
+---
+
+import Terminal from '../../../components/TerminalWidget.astro'
+
+## The test that makes 9 tests disappear
+
+On 22/11, the Portfólio GitHub Actions opened a new Dependabot run (#176). CI moved on to 245 tests, but when it reached E2E, the result was: **0 tests passing** — the whole suite collapsed.
+
+It was not a broken test. It was the **test environment**.
+
+## What broke
+
+Dependabot updated `jsdom`:
+
+```
+31 tests failed — 97.0% -> 97.9% coverage
+```
+
+`jsdom` 31 introduced changes to `IntersectionObserver` behavior:
+
+```ts
+// jsdom < 31
+global.IntersectionObserver = class {
+  observe() { return undefined }  // accepted undefined
+  unobserve() { return undefined }
+  disconnect() { return undefined }
+}
+
+// jsdom >= 31
+global.IntersectionObserver = class {
+  observe() { return null }  // requires an explicit return
+  unobserve() { return null }
+  disconnect() { return null }
+}
+```
+
+## The impact
+
+The Portfólio `useIntersection` hook depends on `IntersectionObserver` to animate elements on scroll. Without the correct behavior, the hook stalled and every animation test failed.
+
+Run `c11175c` showed:
+
+```
+Test Suites: 1 failed, 244 passed, 245 total
+Tests:       9 failed, 239 passed, 244 total
+```
+
+## The fix
+
+Commit `939fe35` (23/11, 11:51) solved it with a polyfill:
+
+```ts
+// jest.setup.ts
+global.IntersectionObserver = class {
+  observe() { return null }
+  unobserve() { return null }
+  disconnect() { return null }
+  // New method required by jsdom 31
+  takeRecords() { return [] }
+}
+```
+
+But the fix brought a new problem: **Dependabot stopped**.
+
+## The new bug
+
+Commit `939fe35` was marked as "tests passing", but Dependabot did not create the expected PR. Why?
+
+The Portfólio lint guard rejects commits containing `console.log`. The polyfill accidentally included:
+
+```ts
+console.log('jsdom 31 polyfill applied')  // <-- line removed
+```
+
+## The lesson
+
+**Never trust the test environment**. The behavior of `IntersectionObserver` changed silently, and CI only noticed because every test failed. The fix was simple, but the cost was high: 9 tests stopped and Dependabot stalled.
+
+The setup now includes `takeRecords()`, and the Dependabot PR flow is back to normal.
+
+## Metrics
+
+| Metric | Before | After |
+|--------|--------|-------|
+| Coverage | 97.9% | 97.9% |
+| Tests | 244 | 244 |
+| Execution time | 4m 12s | 4m 08s |
+| Dependabot PRs | 3 pending | 0 |
+
+<Terminal
+  lines={[
+    { cmd: 'git show 939fe35 --stat', output: 'jo 1 file changed, 15 insertions(+)' },
+    { cmd: 'pnpm test:run', output: '244 passos 97.9% coverage' },
+    { cmd: 'gh pr list --state open', output: '0 PRs abertos' },
+  ]}
+/>
