@@ -14,8 +14,8 @@ import handler, { twinCandidates } from '../../api/liberar.mjs'
  * o mock abaixo emite os eventos como o Node real faria.
  */
 
-const mockReq = ({ method = 'POST', auth = 'Bearer test-secret', body = {} } = {}) => {
-  const listeners = {}
+const mockReq = ({ method = 'POST', auth = 'Bearer test-secret', body = {} }: { method?: string; auth?: string; body?: Record<string, unknown> } = {}) => {
+  const listeners: Record<string, (arg?: string) => void> = {}
   const req = {
     method,
     headers: {
@@ -43,7 +43,7 @@ const mockRes = () => ({
 })
 
 describe('api/liberar.mjs — autenticacao', () => {
-  let originalEnv
+  let originalEnv: NodeJS.ProcessEnv
 
   beforeEach(() => {
     originalEnv = { ...process.env }
@@ -93,7 +93,7 @@ describe('api/liberar.mjs — autenticacao', () => {
 })
 
 describe('api/liberar.mjs — validacao de slug', () => {
-  let originalEnv
+  let originalEnv: NodeJS.ProcessEnv
 
   beforeEach(() => {
     originalEnv = { ...process.env }
@@ -167,25 +167,27 @@ describe('twinCandidates (par PT+EN de um slug)', () => {
 // Sem estes testes api/liberar.mjs ficava em 40.67% de statements e o gate do
 // Roger bloqueava a entrega por cobertura < 50% (medido 14/11).
 
-const mdxOculto = (slug) => `---\ntitle: ${slug}\nhidden: true\n---\ncorpo`
-const mdxLiberado = (slug) => `---\ntitle: ${slug}\nhidden: false\n---\ncorpo`
+const mdxOculto = (slug: string) => `---\ntitle: ${slug}\nhidden: true\n---\ncorpo`
+const mdxLiberado = (slug: string) => `---\ntitle: ${slug}\nhidden: false\n---\ncorpo`
 const DATA_OCULTOS = `export default [{"path":"meu-post.mdx"},{"path":"en/meu-post.mdx"},{"path":"outro.mdx"}]`
 
-async function chamaComCommits({ body, fs }) {
+type Oculto = { path: string }
+
+async function chamaComCommits({ body, fs }: { body: Record<string, unknown>; fs?: Record<string, string> }) {
   const res = mockRes()
-  const commitFiles = vi.fn(async () => ({ commit: 'abc1234' }))
+  const commitFiles = vi.fn(async (_files: { files?: unknown[] } | undefined) => ({ commit: 'abc1234' }))
   // injeta o committer trocando o modulo ocultos-core
   vi.doMock('../../scripts/ocultos-core.mjs', () => ({
-    flipHidden: (raw) => {
+    flipHidden: (raw: string) => {
       if (/hidden:\s*false/.test(raw)) return { already: true, raw }
       if (!/hidden:\s*true/.test(raw)) return { missing: true }
       return { flipped: true, raw: raw.replace('hidden: true', 'hidden: false') }
     },
-    parseOcultos: (txt) => JSON.parse(txt.replace('export default ', '')),
-    serializeOcultos: (posts) => `export default ${JSON.stringify(posts)}`,
-    removePosts: (posts, rels) => posts.filter((p) => !rels.includes(p.path)),
+    parseOcultos: (txt: string) => JSON.parse(txt.replace('export default ', '')),
+    serializeOcultos: (posts: Oculto[]) => `export default ${JSON.stringify(posts)}`,
+    removePosts: (posts: Oculto[], rels: string[]) => posts.filter((p: Oculto) => !rels.includes(p.path)),
     createGithubCommitter: () => ({
-      getFile: async (path) => ({ present: true, content: (fs ?? {})[path] ?? '' }),
+      getFile: async (path: string) => ({ present: true, content: (fs ?? {})[path] ?? '' }),
       commitFiles,
     }),
   }))
@@ -196,7 +198,7 @@ async function chamaComCommits({ body, fs }) {
 }
 
 describe('releaseAtomic — caminho feliz', () => {
-  let originalEnv
+  let originalEnv: NodeJS.ProcessEnv
   beforeEach(() => {
     originalEnv = { ...process.env }
     process.env.ADMIN_SECRET = 'test-secret'
@@ -220,7 +222,7 @@ describe('releaseAtomic — caminho feliz', () => {
     expect(payload.released).toContain('meu-post')
     expect(commitFiles).toHaveBeenCalledTimes(1)
     // um unico commit carregando os 2 mdx + o data
-    const { files } = commitFiles.mock.calls[0][0]
+    const { files } = commitFiles.mock.calls[0][0] as { files: unknown[] }
     expect(files.length).toBe(3)
   })
 
