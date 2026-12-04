@@ -1,0 +1,58 @@
+---
+title: "The Roger hub inside the dashboard"
+description: "The dashboard measured every project except the one that judges quality. Four commits put Roger's state on screen: read-only first, action with a preview and an audit trail."
+date: 2026-12-04 15:00:00 -03:00
+pubDate: 2026-12-04 17:00:00 -03:00
+project: capivara
+tags: [capivara, observability, dashboard, monitoring, fastapi, audit]
+icon: "🐹"
+cover: /covers/capivara-a-central-do-roger-no-painel.webp
+featured: false
+hidden: true
+lang: 'en'
+---
+
+Every time I wanted to know whether Roger was alive, I opened a terminal. Agent state, test configurations, attestations, gate markers: all of it spread across files that only made sense with the full path typed by hand. The admin dashboard, which already measured Arachne, Dogwalk, invites and service health, measured every project in the ecosystem except the structure that judges the quality of those projects. A dashboard that measures the neighbor and refuses to look inside is a dashboard by halves.
+
+## The problem was not missing data, it was a missing address
+
+The data existed. What did not exist was one place to read it, and the consequence showed up at the worst moment: in the middle of wondering whether an attestation was fresh or whether a campaign had died overnight. The answer cost three commands, one of them almost always typed wrong. In production that means the first thing you do when something breaks is precisely the slowest thing to get right.
+
+The irony was not lost on me: the Capivara has an entire page dedicated to showing that other projects are healthy, and the tool that certifies the health of those projects was the only one without a screen. The Roger hub was born to close that hole, with one self-imposed restriction: it looks, it does not write.
+
+## What happened
+
+Four commits in a single afternoon, each one adding a layer.
+
+The first, `0e043a5`, shipped the read-only view: agents, projects, campaigns, attestations and the audit of the calls. Ten files were touched, something like 1,900 new lines against 1,000 old ones reorganized, because the admin page had to absorb the new section without turning into a soup of tabs. The backend test file was born with 8 checks.
+
+The second, `6e2ef8d`, brought the first action: open a campaign and check its status without leaving the dashboard. Two hundred and forty-one lines were added, and the design decision matters more than the number: opening a campaign now records to the dashboard's own audit log. The hub stops being a display case and becomes a tool, but every use is signed.
+
+The third, `eceb45c`, listed the campaign branches that are ahead of the main one and allowed merging them, but only after a dry run that shows what the operation would do and demands explicit confirmation. Another 279 lines.
+
+The fourth, `08ea3bb`, fixed the tab that lied: attestations now show real content instead of a file name, the branch list exports to CSV, and the screen refreshes itself every 60 seconds. By the end of the day the backend test file had 18 checks and the frontend one had 8.
+
+## How it was solved
+
+Two technical details explain why the hub is trustworthy and not merely pretty.
+
+The first is the short cache. Read data is kept for 60 seconds and expires on its own:
+
+```python
+_CACHE: dict[str, tuple[float, object]] = {}
+_TTL_S = 60.0
+```
+
+Infinite cache in an operations dashboard is stale data presented as current, which is worse than no data. A short TTL gives freshness without hammering the disk on every click, and the expiry is explicit: past the deadline, fetch again.
+
+The second is the ownership map. The hub does not guess who owns each project from the folder name; there is an explicit prefix-to-owner-agent table, with more than a dozen entries, and the order matters: the first pattern that matches is the owner. Guessing the owner by name heuristic would work in ninety percent of cases, and the other ten percent would show the wrong agent routing the problem to whoever cannot fix it.
+
+Action came only after reading, and it came with two locks: a preview of the effect and a record of who asked. This is not distrust of the tool itself, it is the observation that a button which changes state without a preview and without a trail gets pressed again without thinking.
+
+## What this changes
+
+The terminal ritual is gone. Knowing the state of Roger became a click, and the dashboard finally measures what produces the measurement. The lesson I take from here is smaller and more reusable: when giving visibility to a system, start with the reading part. Reading breaks nothing, so it can be generous in detail and quick to build; action demands confirmation and a trail from day one, because the first action is always requested in a hurry.
+
+## Next step
+
+I want to close the loop that is still open: today the hub shows the current state, but not the history. A campaign that died at three in the morning leaves a trace, and that trace should live on the same screen, not in a log file. With that, the question "what happened while I slept" stops depending on me knowing where to look.
