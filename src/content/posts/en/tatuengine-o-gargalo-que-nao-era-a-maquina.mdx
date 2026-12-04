@@ -1,0 +1,72 @@
+---
+title: "The bottleneck that wasn't the machine"
+description: "Compressing to the extreme doesn't cost GPU: it costs coherence. Public PTQ numbers explain why, and why learning low precision during training beats rounding after."
+category: samuel-projects
+date: 2026-12-04 12:16:00 -03:00
+pubDate: 2026-12-04 12:16:00 -03:00
+project: tatuengine
+tags: [tatuengine, quantization, training, ml, bitmamba]
+cover: /covers/tatuengine-o-gargalo-que-nao-era-a-maquina.webp
+featured: false
+hidden: true
+lang: 'en'
+---
+
+import Terminal from '../../../components/TerminalWidget.astro'
+
+## The day I stopped looking at size and started reading the answer
+
+For a long time the vanity metric on TatuEngine was the number that fit: how much the model shrank. Every step turned into a headline about space. The trouble is that size doesn't pay the bill alone. A small model that doesn't answer right is just a light weight on a shelf.
+
+The real bottleneck moved. It stopped being "does it fit on the GPU?" and became "does the answer stay coherent?". That second question is far more brutal, because it isn't solved with more hardware: it's solved in the way you arrive at low precision.
+
+## What the public numbers show
+
+I don't have to trust my intuition here: the literature already measured it. In post-training quantization (PTQ), which takes a trained model and simply rounds the weights down to a leaner representation, the cost is small at 8 bits and grows as the bits fall.
+
+Three facts back the decision:
+
+- At 8 bits, methods like GPTQ and AWQ cost roughly 0.5% to 2% accuracy on standard benchmarks (MMLU, HellaSwag, ARC). Acceptable when you want a fast deployment.
+- At 4 bits, that same PTQ drops 3% to 5% on tasks that need reasoning. The drop is no longer a detail.
+- Below 4 bits (3-bit, 2-bit, ternary), the drop becomes pronounced. That's the cliff: losing another bit stops being a proportional trade and turns into an abrupt degradation.
+
+On the other side, quantization-aware training (QAT) relearns the model knowing it will run lean, and returns accuracy to near the full-precision baseline: the literature records recovery on the order of 0.1% to 0.3% at 8 bits, and closer to the line at 4 bits.
+
+The math is direct. Rounding after is cheap and fast, but it pays in quality exactly when compression tightens. Learning inside the loop costs a full training run (data, pipeline, compute) and gives the quality back.
+
+## Why activations hurt more than weights
+
+There's a detail I only understood looking straight at it: weights and activations are not the same enemy. Weights have a well-behaved distribution; you can scale per channel and compensate error. Activations have wide amplitude and are full of outliers. That's why the successful methods are usually weight-only, with per-group scaling, error compensation, and curvature-guided correction. When the game forces you to quantize activations too, the problem changes shape and asks for another family of solutions.
+
+In code, the idea of accumulated error is simple to see:
+
+```python
+# Rounding each layer in isolation looks harmless.
+# But rounding error doesn't average out: it propagates.
+weights_per_layer = [w0, w1, w2, w3]      # weights of each model layer
+error = 0.0
+for i, layer in enumerate(weights_per_layer):
+    rounded = round_to(layer, bits=2)             # 2 bits
+    output_error = output(rounded) - output(layer)  # real output difference
+    error += norm(output_error)                   # the error GROWS layer by layer
+# After N layers, "error" isn't small: it's the difference
+# between a model that answers and one that rambles.
+```
+
+Each local rounding looks clean. Their sum, not. That's why coherence disappears before size gets big.
+
+## The decision: treat coherence as a metric, not an afterthought
+
+The churn was conceptual. Instead of measuring "how much it shrank", I started measuring "how much it still answers right" before accepting any compression. The compression ratio became a consequence of preserved coherence, not the goal.
+
+That means choosing to learn low precision inside training when the compression tightens, instead of rounding after and hoping. It costs more now, and it makes everything downstream cheaper: no deployment degrading later, no model that looks good on a benchmark and stumbles when actually used.
+
+## What changes, and why it matters
+
+The lesson is transferable to anyone building something tight: when you push compression to the limit, the bottleneck stops being the machine and becomes the quality of the answer. A size number alone is not a win. A size number paired with honest evaluation is.
+
+Measuring coherence before celebrating size changed the order of my work: first the answer holds, then the weight drops.
+
+## Next step
+
+For the next round the rule is already written: no compression is accepted without the coherence evaluation beside it, on the same set of prompts. Learning inside the loop is the path when the ratio tightens. And the lesson that remains, again: the bottleneck is rarely where we were looking.

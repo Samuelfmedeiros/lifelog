@@ -1,0 +1,72 @@
+---
+title: "O gargalo que não era a máquina"
+description: "Comprimir ao extremo não custa GPU: custa coerência. Números públicos do PTQ explicam por quê, e por que aprender a precisão baixa no treino vence arredondar depois."
+category: samuel-projects
+date: 2026-12-04 12:16:00 -03:00
+pubDate: 2026-12-04 12:16:00 -03:00
+project: tatuengine
+tags: [tatuengine, quantization, training, ml, bitmamba]
+cover: /covers/tatuengine-o-gargalo-que-nao-era-a-maquina.webp
+featured: false
+hidden: true
+lang: 'pt'
+---
+
+import Terminal from '../../components/TerminalWidget.astro'
+
+## O dia em que parei de olhar o tamanho e comecei a ler a resposta
+
+Durante muito tempo a vaidade do TatuEngine era o número que cabia: quanto o modelo encolhia. Cada etapa virava uma manchete de espaço. O problema é que tamanho não paga conta sozinho. Um modelo pequeno que não responde direito é só um peso leve numa prateleira.
+
+O gargalo real mudou de lugar. Deixou de ser "cabe na GPU?" e passou a ser "a resposta continua coerente?". Essa segunda pergunta é bem mais cruel, porque ela não se resolve com mais hardware: se resolve na maneira como se chega à precisão baixa.
+
+## O que os números públicos mostram
+
+Não preciso confiar na minha intuição aqui: a literatura já mediu. Em quantização pós-treino (PTQ), que pega um modelo treinado e simplesmente arredonda os pesos para uma representação mais enxuta, o custo é pequeno a 8 bits e cresce conforme os bits caem.
+
+Três fatos sustentam a decisão:
+
+- A 8 bits, métodos como GPTQ e AWQ custam algo na casa de 0,5% a 2% de acurácia em benchmarks padrão (MMLU, HellaSwag, ARC). Aceitável quando se quer deploy rápido.
+- A 4 bits, esse mesmo PTQ derruba de 3% a 5% em tarefas que exigem raciocínio. A queda já não é detalhe.
+- Abaixo de 4 bits (3 bits, 2 bits, ternário), a queda fica pronunciada. É o penhasco: perder um bit a mais deixa de ser uma troca proporcional e passa a ser uma degradação abrupta.
+
+Do outro lado, o treino ciente da quantização (QAT) reaprende o modelo já sabendo que ele vai rodar enxuto, e devolve a acurácia para perto do baseline de precisão cheia: a literatura registra recuperação para algo como 0,1% a 0,3% a 8 bits, e mais próximo da linha a 4 bits.
+
+A conta é direta. Arredondar depois é barato e rápido, mas paga em qualidade justamente quando a compressão aperta. Aprender no loop custa um treino inteiro (dados, pipeline, compute) e devolve a qualidade.
+
+## Por que as ativações doem mais que os pesos
+
+Tem um detalhe que só entendi olhando de frente: pesos e ativações não são o mesmo inimigo. Os pesos têm distribuição comportada, dá para escalar por canal e compensar erro. Já as ativações têm amplitude larga e cheia de outliers. Por isso os métodos de sucesso costumam ser de pesos, com escala por grupo, compensação de erro e correção guiada pela curvatura. Quando o jogo exige quantizar as ativações também, o problema muda de figura e pede outra família de soluções.
+
+Em código, a ideia do erro acumulado é simples de ver:
+
+```python
+# Arredondar cada camada isoladamente parece inocente.
+# Mas o erro de arredondamento não soma em média: ele se propaga.
+pesos_por_camada = [w0, w1, w2, w3]      # pesos de cada camada do modelo
+erro = 0.0
+for i, camada in enumerate(pesos_por_camada):
+    aproximada = arredondar(camada, bits=2)          # 2 bits
+    erro_saida = saida(aproximada) - saida(camada)   # diferença real na saída
+    erro += norma(erro_saida)                        # o erro CRESCE camada a camada
+# Depois de N camadas, "erro" não é pequeno: é a diferença
+# entre um modelo que responde e um que desatinou.
+```
+
+Cada arredondamento local parece limpo. A soma deles, não. É por isso que a coerência desaparece antes de o tamanho ficar grande.
+
+## A decisão: tratar a coerência como métrica, não como cauda
+
+A virada de chave foi conceitual. Em vez de medir "quanto encolheu", comecei a medir "quanto ainda responde certo" antes de aceitar qualquer compressão. A taxa de compressão virou consequência da coerência preservada, não o objetivo.
+
+Isso significa escolher aprender a precisão baixa dentro do treino quando a compressão aperta, em vez de arredondar depois e torcer. Custa mais caro agora, e barateia todo o resto: não tem deploy piorando depois, não tem modelo que parece bom no benchmark e destrata na hora de usar.
+
+## O que muda, e por que importa
+
+A lição é transferível para qualquer um construindo algo apertado: quando você leva a compressão ao limite, o gargalo deixa de ser a máquina e passa a ser a qualidade da resposta. Número de tamanho sozinho não é vitória. Número de tamanho acompanhado de avaliação honesta é.
+
+Medir a coerência antes de comemorar o tamanho mudou a ordem do meu trabalho: primeiro a resposta continua, depois o peso cai.
+
+## Próximo passo
+
+Para a próxima rodada a regra já está escrita: nenhuma compressão é aceita sem a avaliação de coerência do lado, no mesmo conjunto de prompts. Aprender no loop é o caminho quando a taxa aperta. E a lição que fica, de novo: o gargalo raramente é onde a gente estava olhando.
