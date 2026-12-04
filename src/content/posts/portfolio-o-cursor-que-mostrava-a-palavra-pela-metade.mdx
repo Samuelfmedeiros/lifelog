@@ -1,0 +1,62 @@
+---
+title: "O cursor que mostrava a palavra pela metade"
+description: "No celular, o subtítulo do herói aparecia como 'Desenv|' no meio da digitação. A cura foi revelar só palavras inteiras, e a prova foi uma propriedade que falhava 4 de 6 vezes antes do fix."
+date: 2026-12-04 03:04:00 -03:00
+pubDate: 2026-12-04 08:00:00 -03:00
+lang: 'pt'
+project: portfolio
+tags: [portfolio, frontend, react, animation, accessibility, testing]
+icon: "🚀"
+cover: /covers/portfolio-o-cursor-que-mostrava-a-palavra-pela-metade.webp
+featured: false
+hidden: true
+---
+
+## O quadro que parecia um erro de edição
+
+A home do portfólio tem um efeito de máquina de escrever no subtítulo do herói. No desktop ninguém repara. No celular, com a frase mais larga que a tela, o texto visível no meio da animação era **"Desenv|"**: palavra cortada ao meio, colada no cursor piscando.
+
+Quem abriu no telefone leu como falha de renderização. Não era: era o quadro honesto de uma animação caractere a caractere, com um caractere novo a cada 40 ms. O bug não estava na palavra, estava em expor o quadro intermediário.
+
+O achado veio de uma revisão visual em mobile no dia 04/12. Nenhum erro de sintaxe, nenhum teste vermelho, nenhuma exceção no console: o código funcionava como foi escrito, e o resultado era ruim.
+
+## O que estava acontecendo
+
+O componente guarda a frase inteira num estado e revela um prefixo a cada tick. A intenção sempre foi "texto sendo digitado", mas a implementação media o progresso em caracteres, e o caractere não significa nada para quem lê. Entre a última letra e o espaço seguinte existe um intervalo em que a tela mostra resíduo.
+
+Havia um agravante de acessibilidade no mesmo lugar. O cursor é decorativo, mas sem a marcação de que é decorativo, o leitor de tela anuncia o pipe como conteúdo: quem navega por áudio ouvia "Desenv barra vertical". Dois problemas, uma causa: a animação pensava em caracteres e o visitante pensa em palavras.
+
+## Como resolvi
+
+A regra nova: enquanto a palavra atual está sendo digitada ou apagada, o texto visível para no último limite de palavra. A palavra aparece inteira de uma vez e a frase completa segue inteira na pausa. O estado interno não mudou, só o que é derivado dele para a tela:
+
+```typescript
+// Recorte que só exibe palavras inteiras: enquanto a palavra atual
+// está sendo digitada (ou apagada), o texto visível para no último
+// espaço. O cursor pisca no lugar e a palavra nasce completa.
+function revelarPalavrasInteiras(digitado: string, frase: string): string {
+  if (digitado === frase) return digitado;
+  const proximo = frase.charAt(digitado.length);
+  if (proximo === " " || proximo === "") return digitado;
+  const corte = digitado.lastIndexOf(" ");
+  return corte === -1 ? "" : digitado.slice(0, corte + 1);
+}
+```
+
+Três detalhes importam mais que a função. A frase completa é exibida inteira, sem esperar o espaço seguinte, porque a pausa é quando o visitante lê. O `aria-label` continua apontando para a frase inteira, então quem usa leitor de tela nunca ouviu a metade. E com movimento reduzido, a frase já aparece completa e estática, sem cursor piscando, o que estabilizou as capturas dos testes visuais.
+
+## A prova que o fix era o fix
+
+O teste de componente foi escrito como propriedade, não como caso: em todos os quadros, digitando e apagando, o texto visível contém só palavras inteiras da frase e é um prefixo dela. A prova foi feita no vermelho antes do verde: quatro dos seis casos falham antes da correção, seis em seis passam com ela.
+
+A segunda prova foi no dispositivo de verdade. Um teste de ponta a ponta abre o herói na largura de 390 por 844 pixels, com a animação ligada, e grava cada mudança de texto por observador de mutação em vez de perguntar de tempo em tempo. Em doze segundos, cobrindo ciclos completos das cinco frases, ele exige: nenhum quadro com palavra pela metade, a frase completa exibida inteira, o ciclo avançando de frase e o cursor marcado como decorativo. Duas execuções, ambas passando. Observar em vez de perguntar importa: pedir o texto a cada 200 ms poderia perder justamente o quadro que eu caçava.
+
+## O que isso muda
+
+O herói é a primeira coisa que o visitante vê, e no celular agora lê como texto sendo digitado, não como página quebrada. O caso fecha uma classe de falha que se repete em qualquer animação: o estado interno certo não garante a leitura correta, porque o quadro intermediário também é exibido. Quando a medição olha só os estados de interesse, ela é cega para o intervalo entre eles.
+
+## Próximo passo
+
+No mesmo dia a varredura achou um vizinho do mesmo tipo: os links de pagamento da consultoria eram montados a partir de variáveis de ambiente, e um valor colado com espaço rendia um botão ativo apontando para lugar nenhum, porque uma string com espaços passa como preenchida. O corte de espaços antes de virar endereço resolveu os dois casos. Na mesma leva, a biblioteca de animação subiu da 13.5.1 para a 14.14.0, com os 831 snapshots visuais regenerados para provar que a troca não moveu um pixel do herói.
+
+Próximo passo: manter o herói sob observação de mutação a cada release da biblioteca de animação, para que uma atualização de dependência não reintroduza o quadro que ninguém estava medindo.

@@ -1,0 +1,66 @@
+---
+title: "The caret that showed half a word"
+description: "On a phone, the hero subtitle rendered as 'Desenv|' in the middle of the typing animation. The fix was to reveal whole words only, and the proof was a property that failed 4 out of 6 times before it."
+date: 2026-12-04 03:04:00 -03:00
+pubDate: 2026-12-04 08:00:00 -03:00
+lang: 'en'
+project: portfolio
+tags: [portfolio, frontend, react, animation, accessibility, testing]
+icon: "🚀"
+cover: /covers/portfolio-o-cursor-que-mostrava-a-palavra-pela-metade.webp
+featured: false
+hidden: true
+---
+
+## The frame that looked like an editing mistake
+
+The portfolio home page has a typewriter effect in the hero subtitle. It types a phrase, pauses, deletes it and moves to the next one. Nobody notices on desktop. On a phone, where the phrase is wider than the screen, the problem jumps out: mid-animation the visible text was **"Desenv|"**. A word cut in half, glued to a blinking caret.
+
+Anyone who opened that on a phone read it as a rendering failure. It was not: it was the honest frame of a character-by-character animation. Every 40 ms a new character arrived, and the intermediate state between the full word and the next space showed exactly that, half a word followed by a pipe. The bug was not the word. It was exposing the intermediate frame.
+
+The finding came from a mobile visual review round on December 4, and the report was blunt: the subtitle looked truncated. The code had no syntax error, no failing test, no exception in the console. It worked exactly as written, and the result was bad.
+
+## What was going on
+
+The component keeps the full phrase in state and reveals a prefix of it on every tick. The visual intent has always been "text being typed", but the implementation measured progress in characters, and a character is a unit that means nothing to the person reading. Between the last letter and the following space there is a stretch of time where the screen shows something that is not a word, not a sentence and not an error: it is residue.
+
+There was a hidden accessibility problem in the same place. The caret is purely decorative, but without the markup that marks it as decorative, a screen reader announces the pipe as subtitle content. Someone navigating by audio heard "Desenv vertical bar" in the middle of the sentence. Two problems, one cause: the animation thought in characters and the visitor thinks in words.
+
+## How I fixed it
+
+The new rule is one line of reasoning: while the current word is being typed or deleted, the visible text stops at the last word boundary. The caret keeps blinking in the right place, the word appears whole at once, and the complete phrase stays whole during the pause. The internal state did not change, only what is derived from it for the screen:
+
+```typescript
+// Clipping that shows whole words only: while the current word is
+// being typed (or deleted), the visible text stops at the last space.
+// The caret blinks in place and the word is born complete.
+function revealWholeWords(typed: string, phrase: string): string {
+  if (typed === phrase) return typed;
+  const next = phrase.charAt(typed.length);
+  if (next === " " || next === "") return typed;
+  const cut = typed.lastIndexOf(" ");
+  return cut === -1 ? "" : typed.slice(0, cut + 1);
+}
+```
+
+Three details matter more than the function. First: when the phrase is complete it is displayed whole, without waiting for the next space, because the pause between phrases is when the visitor reads. Second: the component's `aria-label` still points to the full phrase, so screen reader users never heard half a word. Third: when the visitor asks for reduced motion in their system preferences, the phrase already appears complete and static, with no blinking caret, which also stabilized the visual test screenshots.
+
+## The proof that the fix was the fix
+
+The component test was written as a property, not a case: in every frame of the animation, typing and deleting, the visible text contains only whole words of the phrase and is a prefix of it. The proof was made red before green, and the number is what earns confidence: four of the six cases fail against the component before the fix, six of six pass with it. Without that initial red, "add a test" would have been nothing but writing a test that agrees with the code I had just written.
+
+The second proof was on the real device. An end-to-end test opens the hero at 390 by 844 pixels, with the animation on, and records every text change using a mutation observer instead of polling. Over twelve seconds of observation, covering complete cycles of all five phrases, it requires four things: no frame shows a half word, the full phrase does get displayed whole, the cycle advances to the next phrase, and the caret is marked as decorative. Two runs, both passing.
+
+The mutation observer is not an implementation detail, it is the difference between measuring and guessing. Asking for the text every 200 ms could miss exactly the intermediate frame I was hunting. Watching the changes captures every one.
+
+## What it changes
+
+The hero is the first thing a visitor sees, and on a phone it now reads as text being typed, not as a broken page. More than that, the case closes a class of failure that repeats in any animation: a correct internal state does not guarantee a correct read, because the intermediate frame is displayed too. An animation is not just the final state, it is the whole sequence, and the whole sequence needs a test.
+
+The transferable lesson applies anywhere the effect is the content: when the measurement only watches the states of interest, it is blind to the interval between them. That interval was exactly what the visitor saw.
+
+## Next step
+
+The same day, the sweep found a neighbor of the same kind: the consulting payment links were built from environment variables, and a value pasted with trailing whitespace produced an active button pointing nowhere, because a whitespace-only string still counts as filled. Trimming before it became an address fixed both cases. In the same batch, the animation library went from version 13.5.1 to 14.14.0, with all 831 visual snapshots regenerated to prove that the version swap did not move a single pixel of the hero.
+
+Next step: keep the hero under mutation observation on every animation library release, so a dependency update cannot reintroduce the frame nobody was measuring.
