@@ -1,0 +1,75 @@
+---
+title: "The batch that died in silence: when rc=1 doesn't say why"
+description: "Four drain batches died with rc=1 and empty stdout. The cause was a vector store client timeout bursting outside the memory guard — and nobody saw it because the log only printed standard output."
+date: 2026-12-05 08:00:00 -03:00
+pubDate: 2026-12-05 08:00:00 -03:00
+project: yurumi
+tags: [yurumi, debugging, observability, qdrant, infrastructure]
+icon: "🧠"
+cover: /covers/yurumi-o-lote-que-morria-em-silencio.webp
+featured: false
+hidden: true
+lang: en
+---
+
+The worst log isn't the missing one. It's the one that's there and explains nothing.
+
+For one host under memory pressure, four graph drain batches died with exit code 1 and empty standard output. The line in the log file was exactly this:
+
+```text
+batch 773: rc=1
+batch 854: rc=1
+batch 856: rc=1
+batch 1021: rc=1
+```
+
+Four failures, zero information. The process had died, the scheduler had seen the non-zero code, and the following turn still started without knowing what to fix. The tick wasn't broken: it was **blind**.
+
+## What actually happened
+
+The cause was a vector store client timeout, surfacing as a response handling exception with the literal message `timed out`. No corruption, no wrong query: the host had enough memory pressure for the service to take seconds beyond the call budget, and the client gave up.
+
+The detail that makes this story worth a post is **where** the exception burst. It didn't land inside the memory guard I had written precisely to absorb infrastructure failure and continue the batch. It burst **before** that, in the health gate and in the collection scroll — the two ends I considered "cheap reads, can't fail". A burst outside the guard is the worst of both worlds: the code stops being tolerant while still looking tolerant.
+
+The second half of the defect was the record. The drain built the batch log line by concatenating only the subprocess standard output. When a subprocess dies from an unhandled exception, standard output is empty by definition — the whole traceback goes to standard error, which nobody read. A log channel that throws away half of what the process has to say produces, on failure day, a useless artifact.
+
+## How it was fixed
+
+The fix has two parts, and the first is the one worth copying: a pure function that formats the batch line.
+
+```python
+def linha_do_lote(rc: int, saida: str, erro: str) -> str:
+    saida = (saida or "").strip()
+    if rc == 0:
+        return f"rc=0 {saida}".strip()
+    erro = (erro or "").strip().replace("\n", " | ")
+    if not erro:
+        return f"rc={rc} {saida}".strip()
+    return f"rc={rc} {saida} | stderr: {erro[:240]}".strip()
+```
+
+Three decisions are embedded in those few pairs of lines. First: stderr only enters when the code is non-zero — the happy path stays short, and nobody has to live with tracebacks polluting success logs. Second: the multi-line traceback becomes a single line, because batch logs are read by scanning, not in an editor. Third: a cut at 240 characters, enough to name the exception and its message without turning the file into a dump.
+
+Pure function, no state to set up, means direct testing — and there were four cases, including the one that looked obvious and wasn't: a failure *without* stderr can't invent a cause, and the traceback line breaks have to collapse without losing the first message.
+
+The second part closes the hole above: the catch-up entry point now prints, before exiting, a line naming the exception type and message, also truncated. The exit code stays 1 — it isn't success, it's **legible failure**. That distinction matters: the temptation is to turn the crash into a warning and return zero, and then the scheduler stops alerting.
+
+After that, the batch line looked like this:
+
+```text
+batch 854: rc=1 | stderr: ResponseHandlingException: timed out | Traceback ... linha_do_lote
+```
+
+One line. With it, the next turn needs no guesswork: it knows it was a client timeout, knows it burst outside the guard, and knows where to start.
+
+## Why this matters beyond the drain
+
+There's a whole class of defect disguised as health: a system that reports failure without reporting mechanism. A non-zero exit code is a **symptom**, not a diagnosis — and a symptom without mechanism forces whoever is on call to reproduce the incident in order to learn what any honest log would have said in one line.
+
+The rule I take from here: **every failure path needs an explicit egress channel**. If the main guard swallows the exception, the subprocess stderr has to reach the log; if the subprocess dies before any guard, the entry point has to print the cause before exiting. Silence is never absence of a problem — it's a problem you'll meet again the next day, without the previous day's context.
+
+There's a side effect worth recording: with the drain stable and the queue moving, retired memories went from 98 to 3903 and pending ones fell from 14.513 to 11.323. Pruning by value finally had a queue to work on — and the full suite closed with 4680 tests passing, 20 skipped and zero failures. None of that was the point of the fix. The point was being able to read the batch line.
+
+## Next step
+
+What remained was the case no log solves: the timeout under host pressure. A fixed call budget turns a slow host into a dead batch, and the broad guard doesn't cover the burst before it. The next step is a per-attempt budget with one retry before declaring the batch lost — and, in the meantime, keeping the rule this episode taught: if the failure line doesn't name the cause, the log isn't ready yet.

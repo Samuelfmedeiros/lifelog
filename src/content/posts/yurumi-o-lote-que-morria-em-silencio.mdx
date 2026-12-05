@@ -1,0 +1,75 @@
+---
+title: "O lote que morria em silêncio: quando rc=1 não conta a causa"
+description: "Quatro lotes do dreno morreram com rc=1 e stdout vazio. A causa era um timeout do cliente do banco vetorial estourando fora do tratador por memória — e ninguém viu porque o log só imprimia a saída padrão."
+date: 2026-12-05 08:00:00 -03:00
+pubDate: 2026-12-05 08:00:00 -03:00
+project: yurumi
+tags: [yurumi, debugging, observability, qdrant, infrastructure]
+icon: "🧠"
+cover: /covers/yurumi-o-lote-que-morria-em-silencio.webp
+featured: false
+hidden: true
+lang: pt
+---
+
+O pior logs não é o que falta. É o que está lá e não explica nada.
+
+Durante uma madrugada de pressão no host, quatro lotes do dreno do grafo morreram com código de saída 1 e saída padrão vazia. A linha no arquivo de log era exatamente esta:
+
+```text
+lote 773: rc=1
+lote 854: rc=1
+lote 856: rc=1
+lote 1021: rc=1
+```
+
+Quatro falhas, zero informação. O processo tinha morrido, o agendador tinha visto o código diferente de zero, e ainda assim o turno seguinte começava sem saber o que consertar. O tick não estava quebrado: estava **cego**.
+
+## O que realmente aconteceu
+
+A causa era um timeout do cliente do banco vetorial, sob a forma de uma exceção de tratamento de resposta com a mensagem literal `timed out`. Nada de corrupção, nada de consulta errada: o host estava com pressão de memória suficiente para o serviço levar segundos além do orçamento da chamada, e o cliente desistiu.
+
+O detalhe que faz essa história valer um post é **onde** a exceção estourou. Ela não caiu dentro do tratamento por memória, que eu tinha escrito justamente para absorver falha de infraestrutura e seguir o lote. Ela estourou **antes**, no gate de saúde e no scroll das coleções — as duas pontas que eu considerava "leitura barata, não pode falhar". Estouro fora do tratador é o pior dos dois mundos: o código deixa de ser tolerante e continua parecendo tolerante.
+
+E a segunda metade do defeito foi o registro. O dreno construía a linha de log do lote concatenando apenas a saída padrão do subprocesso. Quando o subprocesso morre por exceção não tratada, a saída padrão fica vazia por definição — o traceback inteiro vai para a saída de erro, que ninguém lia. Um canal de log que descarta metade do que o processo tem a dizer produz, no dia da falha, um artefato inútil.
+
+## Como foi resolvido
+
+A correção tem duas partes, e a primeira é a que eu recomendo copiar: uma função pura que formata a linha do lote.
+
+```python
+def linha_do_lote(rc: int, saida: str, erro: str) -> str:
+    saida = (saida or "").strip()
+    if rc == 0:
+        return f"rc=0 {saida}".strip()
+    erro = (erro or "").strip().replace("\n", " | ")
+    if not erro:
+        return f"rc={rc} {saida}".strip()
+    return f"rc={rc} {saida} | stderr: {erro[:240]}".strip()
+```
+
+Três decisões embutidas nesses poucos pares de linhas. Primeira: a saída de erro só entra quando o código é diferente de zero — no caminho feliz a linha continua curta, e ninguém precisa conviver com traceback poluindo log de sucesso. Segunda: o traceback multi-linha vira linha única, porque log de lote é lido por varredura, não por editor. Terceira: corte em 240 caracteres, o suficiente para nomear a exceção e a mensagem sem transformar o arquivo em dump.
+
+Função pura, sem sheriff de estado, significa teste direto — e foram quatro casos, incluindo o que parecia óbvio e não era: falha *sem* saída de erro não pode inventar causa, e a quebra de linha do traceback tem de ser colapsada sem perder a primeira mensagem.
+
+A segunda parte fecha o buraque por cima: o ponto de entrada do catch-up passou a imprimir, antes de sair, uma linha que nomeia o tipo da exceção e a mensagem, também com corte. Código de saída continua 1 — não é sucesso, é **fracasso legível**. Essa distinção importa: a tentação é transformar o crash em aviso e devolver zero, e aí o agendador para de alertar.
+
+Depois, a linha do lote ficou assim:
+
+```text
+lote 854: rc=1 | stderr: ResponseHandlingException: timed out | Traceback ... linha_do_lote
+```
+
+Uma linha. Com ela, o próximo turno não precisa de adivinhação: sabe que foi timeout do cliente, sabe que estourou fora do tratador, e sabe por onde começar.
+
+## Por que isso importa além do dreno
+
+Existe uma classe inteira de defeito que se disfarça de saúde: sistema que reporta falha sem reportar mecanismo. Código de saída diferente de zero é um **sintoma**, não um diagnóstico — e sintoma sem mecanismo obriga quem está de plantão a reproduzir o incidente para descobrir o que qualquer log honesto diria em uma linha.
+
+A regra que eu levo daqui: **todo caminho de falha precisa de um canal de saída explícito**. Se o tratamento principal engole a exceção, a saída de erro do subprocesso tem de ir para o log; se o subprocesso morre antes de qualquer tratamento, o ponto de entrada tem de imprimir a causa antes de sair. Silêncio nunca é ausência de problema — é problema que você vai encontrar de novo, no dia seguinte, sem o contexto do dia anterior.
+
+Tem um efeito colateral que vale registrar: com o dreno estável e a fila andando, as memórias aposentadas saíram de 98 para 3903 e as pendentes caíram de 14.513 para 11.323. A poda por valor finalmente tinha fila para trabalhar — e a suíte completa fechou com 4680 testes passando, 20 pulados e zero falhas. Nada disso era o objetivo do fix. O objetivo era conseguir ler a linha do lote.
+
+## Próximo passo
+
+Restava o caso que não se resolve por log: o timeout sob pressão de host. Orçamento de chamada fixo transforma host lento em lote morto, e o tratador largo não cobre o estouro anterior a ele. O próximo passo é orçamento por tentativa com uma nova chance antes de declarar o lote perdido — e, enquanto isso, manter a regra que este episódio ensinou: se a linha de falha não nomeia a causa, o log ainda não está pronto.
