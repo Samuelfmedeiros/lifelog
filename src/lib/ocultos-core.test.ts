@@ -167,7 +167,7 @@ function stubGhFetch({
 
 describe('createGithubCommitter (Git Data API)', () => {
   it('getFile: 200 decodifica base64 e leva o header Bearer', async () => {
-    const { calls, callBody } = stubGhFetch();
+    const { calls } = stubGhFetch();
     const c = createGithubCommitter({ token: 'tok', owner: 'me', repo: 'r' });
     const r = await c.getFile('src/content/posts/foo.mdx');
     expect(r).toEqual({ present: true, sha: 'sha123', content: 'conteudo foo' });

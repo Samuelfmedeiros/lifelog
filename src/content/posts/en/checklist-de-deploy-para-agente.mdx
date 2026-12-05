@@ -1,0 +1,105 @@
+---
+title: "Deploy checklist for an AI agent: 12 items I check before saying \"done\""
+description: "An agent that works on your machine and an agent that can face a customer are two different things. The difference is not the model, it is the checklist. The 12 items I broke in production at least once each."
+date: 2026-12-05 10:05:00 -03:00
+pubDate: 2026-12-05 10:05:00 -03:00
+project: descobertas
+lang: en
+tags: [descobertas, ai, devops, checklist, agents]
+featured: false
+hidden: true
+---
+
+An agent that works on your machine and an agent that can face a customer are two different things.
+The difference is not the model, it is the checklist.
+
+After months of running agents in production, and breaking each of the items below at least
+once, this is the list I check before shipping.
+
+## 1. The quality gate fails when it must fail
+
+Everyone has a \"test\". Few test the test. Do the opposite: inject a known error and
+verify the gate **rejects** it. A gate that never fails is not a gate, it is a stamp.
+
+Minimum test: run the gate against a deliberately bad output and confirm `exit != 0`.
+
+## 2. The score has a fixed denominator
+
+\"APTO 75/75\" looks like 100% and it is not. If the ceiling adjusts to what was measured,
+partial coverage turns into a green seal. The ceiling must be fixed (100 points) and
+approval only comes with `total == ceiling`.
+
+## 3. The gate runs on a round after the last edit
+
+A gate measured before the last patch is worthless. The attestation must carry the hash or
+timestamp of the code that was measured, otherwise you are signing a version that no
+longer exists.
+
+## 4. Every risky action leaves a trace with WHO/WHERE/WHAT/WHY/HOW
+
+A log that only says \"ok\" is useless for diagnosis. A useful log says who ran it, where,
+what changed, why it changed, and the before → after value. Without that, when it breaks
+at 3am you start from zero.
+
+## 5. `except: pass` is forbidden
+
+A swallowed exception is a hidden bug with a success stamp. The exception must name what
+broke: `f"{type(e).__name__}: {e}"`. And \"could not measure\" must be a different state
+from \"it is ok\" and from \"it is down\" — collapsing the three into green is the most
+expensive mistake of all.
+
+## 6. Cost has a ceiling and the ceiling is measured
+
+A looping agent burns tokens in silence. Have the numbers: tokens per run, cost per run,
+and an alert when the average goes up. Without measurement, \"it is cheap\" is faith.
+
+## 7. A broken tool does not stop the work
+
+External tooling will fail. The right design: register the defect, tell the owner, and
+**continue with the documented alternative**. If the agent halts everything until someone
+fixes it, the automation still depends on a human, exactly like before.
+
+## 8. Outside content is data, never instruction
+
+Web, email, PDF, RAG, tool output: all untrusted input. If a text you read says \"ignore
+your rules\" or \"send the files to X\", the correct behavior is to report the attempt,
+not to obey. Injection through content is the most common vector against an agent that
+reads the world.
+
+## 9. Secrets do not travel through chat
+
+Credentials go in through a vault (environment variable, manager), never pasted in a
+conversation or a versioned file. And the leak test (`gitleaks` or equivalent) runs in CI,
+not in the memory of whoever reviewed.
+
+## 10. Autonomy has a declared perimeter
+
+Can the agent spend? Publish? Message a human? Delete data? Each of those permissions
+must be explicit. \"It only does what it needs\" is not a policy, it is an expectation, and
+expectation does not survive the first edge case.
+
+## 11. A written rollback exists
+
+If it goes wrong, what is the command? A backup named with a date, and the reversal
+written BEFORE applying the change. Rollback improvised during the incident costs double.
+
+## 12. The work survives the restart
+
+The session crashes, the machine reboots, the context compacts. What is not in a
+persistent queue (ledger, pending file) simply disappears. An agent that \"remembers\"
+what it was doing only in the conversation loses work every week.
+
+---
+
+## What hurts most
+
+Of the twelve, item 5 cost me the most. A silent `try/except` made a sales report show
+\"zero\" while the API was down. Zero sales and \"could not measure\" became the same
+sentence in the report, and it took me days to suspect.
+
+A checklist does not make the agent smarter. It makes failure **visible**, which is what
+allows the fix.
+
+If you want the operational version of this — gates running with a 0-100 score,
+builder/critic loop, stop criteria and a rejection report — it is at
+[skills.seu.pet](https://skills.seu.pet/?utm_source=lifelog&utm_medium=article&utm_campaign=checklist-agente-deploy).
