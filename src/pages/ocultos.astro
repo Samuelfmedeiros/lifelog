@@ -1,8 +1,5 @@
 ---
 import BaseLayout from '../layouts/BaseLayout.astro';
-// Regra da lista isolada e testada (src/lib/ocultos-lista.test.ts). Antes vivia
-// inline aqui e ninguém conseguia provar que um card não virava dois.
-import { agruparParaCards, criarEliminaDefasadas } from '../lib/ocultos-lista.mjs';
 ---
 
 <!-- Página secreta de liberação de posts ocultos.
@@ -58,9 +55,17 @@ import { agruparParaCards, criarEliminaDefasadas } from '../lib/ocultos-lista.mj
   </main>
 </BaseLayout>
 
-<!-- Sem is:inline: o Astro processa e injeta o bundle, o import de
-     ocultos-lista.mjs acima entra no grafo e o defeito fica coberto por teste. -->
+<!-- Sem is:inline: o Astro processa e injeta o bundle e o import entra no grafo,
+     então o defeito fica coberto por teste (src/lib/ocultos-lista.test.ts).
+     🔴 04/12: o import tem de ficar DENTRO do <script>, não no frontmatter.
+     Medido em produção (lifelog.seu.pet/ocultos): com o import no frontmatter o
+     bundle servia ReferenceError "criarEliminaDefasadas is not defined" e o
+     loadList() morria — o botão "Entrar" trocava a tela mas a lista não carregava
+     ("não consigo entrar", relato do Samuel no grupo Notificações). Em Astro,
+     import de frontmatter NÃO é visível no <script> do cliente. -->
 <script>
+import { agruparParaCards, criarEliminaDefasadas } from '../lib/ocultos-lista.mjs';
+
 (function () {
   // 🔴 04/12/2026 — post DUPLICADO na fila (print de produção: "O gargalo que
   // não era a máquina" 2x, mesma capa/título/data). A resposta da API estava
