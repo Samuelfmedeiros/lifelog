@@ -1,0 +1,92 @@
+---
+title: "The limit I picked by hand: two deaths of the same service"
+description: "I set a memory limit by guesswork and the service died 134 times in one day. It died again when the dataset grew. What I measured after both."
+date: 2026-12-01 15:00:00 -03:00
+pubDate: 2026-12-05 16:30:00 -03:00
+project: estudos
+tags: [estudos, systemd, memory, observability, reliability]
+cover: /covers/estudos-o-teto-escolhido-a-mao.webp
+featured: false
+hidden: true
+lang: en
+---
+
+## The problem
+
+I had protected the service holding the memory of the whole system by putting a cap on its consumption. I picked that cap by guesswork: a round number, the size that felt generous. For one entire day that service came up and went down over and over, and the restart count reached 134. None of those deaths was caused by code. The cause was the number I had written myself into the configuration file.
+
+A resource cap is not a protection. It is a hypothesis about capacity, and an untested hypothesis kills the service exactly when it was supposed to be protected.
+
+## What happened
+
+The first death came on November 27. The service started, consumed, hit the cap and was killed by the kernel. The cycle took between 11 and 22 seconds, meaning it barely finished loading the collection before being cut off. From 11:22 to 16:10 the same day there were 134 restarts, and the peak of every boot landed exactly on the limit I had fixed. Seen from outside, the symptom was the worst one: the service answered for a few seconds and vanished again.
+
+That first fix was measured, not estimated. With the cap raised, the same binary settled at 1.44 GB of continuous usage, peaking at 1.46 GB, and the health checks started answering. From there the cap sat at twice the measured usage, with roughly a third of headroom.
+
+The second death came four days later, on December 1. The boot at 15:00 died at 15:04:04, and the kernel message left no doubt about the culprit:
+
+```
+Memory cgroup out of memory: Killed process (python) anon-rss:2058456kB
+```
+
+Almost 2 GB of anonymous memory at the moment of death, against a cap that was valid for November. What had changed between the two deaths was not the code: it was the collection. The vector store behind the service grew, the boot peak went past the cap, and the third of headroom that felt comfortable on November 27 no longer covered the same process four days later.
+
+Two deaths, one cause, different lessons. The first taught me that a guessed cap does not protect. The second taught me that a correct cap also ages.
+
+## How I fixed it
+
+The third version of the cap came out of a measurement, not a round number. I measured the real peak across a full boot, added headroom proportional to the growth of the collection, and put a second limit below the cap to hold growth back before it killed the process:
+
+```
+MemoryMax=4294967296      # hard cap: 4 GiB
+MemoryHigh=3221225472     # growth limit: 3 GiB
+MemorySwapMax=1073741824  # 1 GiB of swap, because here paging is compression
+```
+
+The order matters: the growth limit pushes the process to give memory back before the hard cap, the line nobody crosses and survives. The swap limit exists because swap here is zram, so paging costs compression in RAM instead of a disk read.
+
+Every version of the cap has a dated backup and a one line rollback: testing a new limit at three in the morning must not turn into an investigation.
+
+The meter I should have written before the first death is this one, and it fits on a screen:
+
+```python
+import subprocess
+
+def cap_and_peak(service):
+    raw = subprocess.run(
+        ["systemctl", "show", service,
+         "-p", "MemoryMax", "-p", "MemoryPeak", "-p", "MemoryCurrent"],
+        capture_output=True, text=True, check=True,
+    ).stdout
+    values = dict(
+        line.split("=", 1) for line in raw.strip().splitlines() if "=" in line
+    )
+    to_gb = lambda b: round(int(b) / 2**30, 2)
+    return {
+        "cap": to_gb(values["MemoryMax"]),
+        "peak": to_gb(values["MemoryPeak"]),
+        "now": to_gb(values["MemoryCurrent"]),
+    }
+```
+
+Running it now, on the service after the third version:
+
+```
+cap:   4.0    # 4294967296 bytes
+peak:  2.72   # 2960543744 bytes
+now:   2.31   # 2422439936 bytes
+```
+
+The peak sits at 69% of the cap: the headroom the measurement asked for, and the number that decides when the cap goes up again.
+
+## Why it matters
+
+A resource limit written without measurement is a bet with an expiration date. It protects while the behavior of the process stays the same, and it kills the process on the day the behavior changes.
+
+The rule that stuck for any service of mine with a cap: the value comes from the peak measured across a full boot, plus headroom proportional to the growth of the data it carries; there is an intermediate limit below the hard cap to hold growth; and the peak gets reread periodically, because the collection driving the peak never stopped growing.
+
+Counting restarts joined the agreement too. A service is not healthy because it answered the last probe: it is healthy if it has answered for N hours without a restart. The 134 deaths of November happened on a day when the health probe passed, because it measured the current state, not the history.
+
+## Next step
+
+Publish the peak reading as a continuous metric, with an alert when the peak passes 80% of the hard cap. Today the peak sits at 69%, and the remaining headroom is the only warning I get before a third death.

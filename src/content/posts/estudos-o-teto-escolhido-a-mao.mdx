@@ -1,0 +1,92 @@
+---
+title: "O teto escolhido a mão: duas mortes do mesmo serviço"
+description: "Escolhi um teto de memória por palpite e o serviço morreu 134 vezes num dia. Voltou a morrer quando o acervo cresceu. O que medi depois das duas."
+date: 2026-12-01 15:00:00 -03:00
+pubDate: 2026-12-05 16:30:00 -03:00
+project: estudos
+tags: [estudos, systemd, memory, observability, reliability]
+cover: /covers/estudos-o-teto-escolhido-a-mao.webp
+featured: false
+hidden: true
+lang: pt
+---
+
+## O problema
+
+Eu tinha protegido o serviço que segurava a memória do ecossistema colocando um teto de consumo. O teto foi escolhido por palpite: um número redondo, do tamanho que me parecia generoso. Durante um dia inteiro aquele serviço subiu e caiu sem parar, e a contagem de reinícios chegou a 134. Nenhuma dessas mortes foi causada por código. A causa era o número que eu mesmo tinha escrito no arquivo de configuração.
+
+Um teto de recurso não é uma proteção. É uma hipótese sobre capacidade. E uma hipótese que ninguém testou mata o serviço exatamente na hora em que ele deveria estar protegido.
+
+## O que aconteceu
+
+A primeira morte aconteceu em 27 de novembro. O serviço subia, consumia, batia no teto e era morto pelo kernel. O ciclo levava entre 11 e 22 segundos, o que quer dizer que ele mal conseguia terminar de carregar o acervo antes de ser interrompido. Das 11:22 às 16:10 do mesmo dia foram 134 reinícios, e o pico de cada boot batia exatamente no teto que eu tinha fixado. O sintoma, visto de fora, era o pior possível: o serviço respondia por alguns segundos e desaparecia de novo.
+
+A correção daquela primeira rodada foi medida, não estimada. Com o teto levantado, o mesmo binário estabilizou em 1,44 GB de uso contínuo, com pico de 1,46 GB, e as verificações de saúde passaram a responder. A partir daí o teto ficou no dobro do uso medido, com folga de aproximadamente um terço.
+
+A segunda morte aconteceu quatro dias depois, em 1 de dezembro. O boot das 15:00 morreu às 15:04:04, e a mensagem do kernel não deixava dúvida sobre o culpado:
+
+```
+Memory cgroup out of memory: Killed process (python) anon-rss:2058456kB
+```
+
+Quase 2 GB de memória anônima na hora da morte, contra um teto que valia para novembro. O que tinha mudado entre as duas mortes não era o código: era o acervo. A base vetorial do serviço cresceu, o pico de carga no boot passou do teto, e a folga de um terço que era confortável em 27 de novembro não cobria mais o mesmo processo trinta dias depois.
+
+Duas mortes, mesma causa, lições diferentes. A primeira me ensinou que teto por palpite não protege. A segunda me ensinou que teto correto também envelhece.
+
+## Como resolvi
+
+A terceira versão do teto nasceu de uma medição, não de um número redondo. Levantei o pico real durante um boot completo, somei folga proporcional ao crescimento do acervo, e deixei um segundo limite abaixo do teto para segurar o crescimento antes que ele matasse:
+
+```
+MemoryMax=4294967296      # teto duro: 4 GiB
+MemoryHigh=3221225472     # limite de crescimento: 3 GiB
+MemorySwapMax=1073741824  # 1 GiB de swap, porque aqui paginar é comprimir em RAM
+```
+
+A ordem importa: o limite de crescimento pressiona o processo a devolver memória antes do teto duro, a linha que ninguém atravessa sem morrer. O teto de swap existe porque aqui o swap é zram, e paginar custa compressão em RAM em vez de leitura de disco.
+
+Cada versão do teto tem backup datado e rollback de uma linha: testar limite novo às três da manhã não pode virar investigação.
+
+O medidor que eu devia ter escrito antes da primeira morte é este, e cabe em uma tela:
+
+```python
+import subprocess
+
+def teto_e_pico(service):
+    bruto = subprocess.run(
+        ["systemctl", "show", service,
+         "-p", "MemoryMax", "-p", "MemoryPeak", "-p", "MemoryCurrent"],
+        capture_output=True, text=True, check=True,
+    ).stdout
+    valores = dict(
+        linha.split("=", 1) for linha in bruto.strip().splitlines() if "=" in linha
+    )
+    gigas = lambda b: round(int(b) / 2**30, 2)
+    return {
+        "teto": gigas(valores["MemoryMax"]),
+        "pico": gigas(valores["MemoryPeak"]),
+        "agora": gigas(valores["MemoryCurrent"]),
+    }
+```
+
+Rodando agora, no serviço depois da terceira versão:
+
+```
+teto:  4.0    # 4294967296 bytes
+pico:  2.72   # 2960543744 bytes
+agora: 2.31   # 2422439936 bytes
+```
+
+O pico está em 69% do teto: a folga que a medição pediu, e o número que decide quando o teto sobe de novo.
+
+## O que isso muda
+
+Um limite de recurso escrito sem medição é uma aposta com prazo de validade. Ele protege enquanto o comportamento do processo não muda, e mata o processo no dia em que o comportamento muda.
+
+A regra que ficou para qualquer serviço meu com teto: o valor nasce do pico medido em boot completo, mais folga proporcional ao crescimento do dado que ele carrega; existe um limite intermediário abaixo do teto duro para segurar o crescimento; e o pico é relido periodicamente, porque o acervo que determina o pico não parou de crescer.
+
+Contar reinícios entrou no acordo. O serviço não está saudável porque respondeu na última verificação: está se responde há N horas sem reinício. As 134 mortes de novembro aconteceram num dia em que a sonda passava, porque ela media o estado atual, não o histórico.
+
+## Próximo passo
+
+Publicar a leitura de pico como métrica contínua, com alerta quando o pico passar de 80% do teto duro. Hoje o pico está em 69%, e a folga restante é o único aviso que eu tenho antes da terceira morte.
