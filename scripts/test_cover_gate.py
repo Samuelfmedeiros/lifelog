@@ -2,10 +2,17 @@
 """Gate de pixels das capas — imagens sintéticas, sem chamar o Worker.
 
 Roda com: python3 -m unittest scripts/test_cover_gate.py -v
+         python3 -m unittest scripts.test_cover_gate -v
+         python3 -m pytest -q
 """
 import os
+import sys
 import tempfile
 import unittest
+
+# Idem test_cover_brief.py: `scripts` nao eh pacote, o import plano soh resolvese
+# a pasta do arquivo estiver no sys.path (unittest module-form nao insere sozinho).
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from PIL import Image, ImageDraw
 

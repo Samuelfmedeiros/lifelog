@@ -2,9 +2,18 @@
 """Gate dos prompts contextuais de capa (27/11/2026).
 
 Roda com: python3 -m unittest scripts/test_cover_brief.py -v
+         python3 -m unittest scripts.test_cover_brief -v
+         python3 -m pytest -q
 (repo: ~/projetos/lifelog)
 """
+import os
+import sys
 import unittest
+
+# O modulo vive na MESMA pasta deste teste. Sem este bootstrap, a forma
+# `python3 -m unittest scripts.test_cover_brief` (usada por runners de loop)
+# estoura ModuleNotFoundError porque `scripts` nao eh pacote (sem __init__.py).
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import cover_brief as cb
 
