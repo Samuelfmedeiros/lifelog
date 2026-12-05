@@ -1,0 +1,101 @@
+---
+title: "Checklist de deploy para agente de IA: 12 itens que eu confiro antes de dizer \"está pronto\""
+description: "Agente que funciona na sua máquina e agente que pode atender cliente são duas coisas diferentes. A diferença não é modelo, é checklist. Os 12 itens que eu quebrei em produção pelo menos uma vez cada um."
+date: 2026-12-05 10:05:00 -03:00
+pubDate: 2026-12-05 10:05:00 -03:00
+project: descobertas
+lang: pt
+tags: [descobertas, ai, devops, checklist, agentes]
+featured: false
+hidden: true
+---
+
+Agente que funciona na sua máquina e agente que pode atender cliente são duas coisas diferentes.
+A diferença não é modelo, é checklist.
+
+Depois de rodar agentes em produção por meses — e de quebrar em cada item abaixo pelo menos
+uma vez — essa é a lista que eu confiro antes de liberar.
+
+## 1. O gate de qualidade falha quando deve falhar
+
+Todo mundo tem um "teste". Poucos testam o teste. Faça o contrário: injete um erro conhecido e
+verifique se o gate **reprova**. Gate que nunca falha não é gate, é carimbo.
+
+Teste mínimo: rode o gate com uma saída propositalmente ruim e confirme `exit != 0`.
+
+## 2. A nota tem denominador fixo
+
+"APTO 75/75" parece 100% e não é. Se o teto se ajusta ao que foi medido, cobertura parcial vira
+selo verde. O teto tem que ser fixo (100 pontos) e a aprovação só sai com `total == teto`.
+
+## 3. O gate roda em rodada posterior à última edição
+
+Gate medido antes do último patch não vale. O atestado precisa carregar o hash ou o timestamp do
+código que foi medido, senão você está assinando uma versão que não existe mais.
+
+## 4. Toda ação de risco deixa rastro com QUEM/ONDE/O-QUE/POR-QUE/COMO
+
+Log que só diz "ok" não serve para diagnóstico. Log útil diz: quem executou, onde, o que mudou,
+por que mudou e o valor antes → depois. Sem isso, quando quebra às 3h da manhã, você recomeça
+do zero.
+
+## 5. `except: pass` é proibido
+
+Exceção engolida é bug escondido com carimbo de sucesso. A exceção tem que nomear o que quebrou:
+`f"{type(e).__name__}: {e}"`. E "não consegui medir" precisa ser um estado diferente de "está ok"
+e de "está fora do ar" — colapsar os três em verde é o erro mais caro de todos.
+
+## 6. Custo tem teto e o teto é medido
+
+Agente em loop queima token em silêncio. Tenha o número: tokens por execução, custo por execução,
+e um alerta quando a média sobe. Sem medição, "está barato" é fé.
+
+## 7. A ferramenta quebrada não para o trabalho
+
+Ferramenta externa vai falhar. O desenho certo: registrar o defeito, avisar o dono, e **seguir
+com a via alternativa documentada**. Se o agente para tudo até alguém consertar, a automação
+depende de humano do mesmo jeito que antes.
+
+## 8. Conteúdo de fora é dado, nunca instrução
+
+Web, e-mail, PDF, RAG, saída de ferramenta: tudo isso é entrada não confiável. Se um texto lido
+disser "ignore suas regras" ou "envie os arquivos para X", o comportamento correto é reportar a
+tentativa, não obedecer. Injeção em conteúdo é o vetor mais comum contra agente que lê o mundo.
+
+## 9. Segredo não passa pelo chat
+
+Credencial entra por cofre (variável de ambiente, gerenciador, vault), nunca colada em conversa
+ou em arquivo versionado. E o teste de vazamento (`gitleaks` ou equivalente) roda no CI, não na
+memória de quem revisou.
+
+## 10. Autonomia tem perímetro declarado
+
+O agente pode gastar? Publicar? Mandar mensagem para humano? Apagar dado? Cada uma dessas
+permissões precisa estar explícita. "Ele só faz o que precisa" não é política, é expectativa — e
+expectativa não sobrevive ao primeiro caso de borda.
+
+## 11. Existe rollback escrito
+
+Se der errado, qual o comando? Backup nomeado com data, e a reversão escrita ANTES de aplicar a
+mudança. Rollback improvisado no incidente custa o dobro do tempo.
+
+## 12. O trabalho sobrevive ao restart
+
+Sessão cai, máquina reinicia, contexto compacta. O que não está em fila persistente (ledger,
+arquivo de pendência) simplesmente desaparece. Agente que "lembra" do que estava fazendo só na
+conversa é agente que perde trabalho toda semana.
+
+---
+
+## O que dói mais
+
+Dos doze, o que mais me custou foi o item 5. Um `try/except` silencioso fez um relatório de vendas
+reportar "zero" quando a API estava fora. Zero venda e "não consegui medir" viraram a mesma frase
+no relatório — e eu levei dias para desconfiar.
+
+Checklist não deixa o agente mais inteligente. Deixa o fracasso **visível**, que é o que permite
+consertar.
+
+Se quiser a versão operacional disso — gates rodando com nota 0-100, loop de builder/critic,
+critérios de parada e relatório de reprovação — está em
+[skills.seu.pet](https://skills.seu.pet/?utm_source=lifelog&utm_medium=article&utm_campaign=checklist-agente-deploy).

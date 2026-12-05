@@ -307,7 +307,14 @@ import { agruparParaCards, criarEliminaDefasadas } from '../lib/ocultos-lista.mj
 
   document.getElementById('login-btn').addEventListener('click', async function () {
     var val = document.getElementById('secret-input').value.trim();
-    if (!val) return;
+    if (!val) {
+      // Clique com campo vazio era engolido em silêncio (bug reportado pelo
+      // Samuel em 04/12: "botão não aperta"). Agora responde e foca o input.
+      msg(loginError, 'Digite o segredo.');
+      loginError.classList.remove('hidden');
+      document.getElementById('secret-input').focus();
+      return;
+    }
     secret = val;
     loginError.classList.add('hidden');
     var status = await abrirSessao();
