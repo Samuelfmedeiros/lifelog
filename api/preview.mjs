@@ -38,6 +38,16 @@ export default async function handler(req, res) {
 
   const check = cookieValido(req);
   if (!check.ok) {
+    // Ambiente desconfigurado (ADMIN_SECRET ausente) NAO pode virar redirect:
+    // mandar o Samuel para a tela de login quando nenhum segredo existe e um
+    // loop silencioso — ele digita o segredo, nao entra, volta para a mesma
+    // tela. Falha rapida com a causa, no mesmo padrao de generate-cover.py
+    // (27/11/2026). api/session.mjs ja devolvia 500 nesse caso.
+    if (check.code === 503) {
+      res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+      res.status(503).send(check.error);
+      return;
+    }
     res.writeHead(307, { Location: voltar });
     res.end();
     return;

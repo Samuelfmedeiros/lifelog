@@ -117,10 +117,20 @@ test.describe('/ocultos', () => {
     expect(body).toContain(HIDDEN_SLUG);
   });
 
-  test('GET /api/preview sem cookie valido retorna 401', async ({ request }) => {
+  // Correcao 05/12/2026: este teste exigia 401, mas o handler responde 307
+  // mandando o Samuel para a tela de cadastro (/ocultos/?next=...) — e o
+  // contrato real (docstring de api/preview.mjs + scripts/check-preview-gate.mjs)
+  // sempre foi 307. So passava porque o teste da skip no `astro preview`
+  // (functions da Vercel nao rodam la): contra o deploy ele pintaria de
+  // vermelho por uma assercao velha. O 401 do cookie e coberto pela suite
+  // vitest src/lib/sessao-ocultos.test.ts, que roda o handler de verdade.
+  test('GET /api/preview sem cookie valido manda para a tela de cadastro', async ({ request }) => {
     test.skip(!apiDisponivel, SKIP_API);
     const response = await request.get(`/api/preview/${HIDDEN_SLUG}`);
-    await expect(response.status()).toBe(401);
+    await expect(response.status()).toBe(307);
+    const location = response.headers()['location'] || '';
+    expect(location).toContain('/ocultos/');
+    expect(location).toContain('next=');
   });
 });
 
