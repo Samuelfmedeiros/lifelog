@@ -54,6 +54,15 @@ def contar(saida):
     return int(achados[-1]) if achados else None
 
 
+def ini_tem_testpaths(texto):
+    """Predicado do guarda, isolado para ser contra-provado (rodada 3).
+
+    Antes era um `re.search` enterrado no assert: ninguem conseguia provar que
+    ele reprova o ini quebrado, e um guarda que nunca falha nao protege nada.
+    """
+    return re.search(r"^testpaths\s*=\s*scripts\b", texto, re.MULTILINE) is not None
+
+
 class TestColetaCamadaPython:
     def test_pytest_ini_mantem_testpaths_scripts(self):
         ini = os.path.join(ROOT, "pytest.ini")
@@ -62,7 +71,7 @@ class TestColetaCamadaPython:
             "testes e o runner reprova a camada com 'pytest 0/40'"
         )
         texto = open(ini, encoding="utf-8").read()
-        assert re.search(r"^testpaths\s*=\s*scripts\b", texto, re.MULTILINE), (
+        assert ini_tem_testpaths(texto), (
             "pytest.ini sem `testpaths = scripts`: a colecao bare volta a ser "
             "vazia (regressao do 'pytest 0/40')"
         )
