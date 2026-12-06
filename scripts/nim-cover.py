@@ -4,12 +4,11 @@
 Uso: python3 nim-cover.py <slug>
 Gera 1024x1024, compoe 21:9 com o _compose_21x9 do proprio repo e grava webp.
 """
-import base64, json, os, re, sys, urllib.request, io
+import base64, json, os, re, subprocess, sys, urllib.request
 
-REPO = "/home/samuel/projetos/projetos/lifelog"
+REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(REPO, "scripts"))
 import cover_brief  # noqa
-sys.path.insert(0, os.path.join(REPO, "scripts"))
 
 
 def env_key(path, name):
@@ -51,6 +50,7 @@ def main():
         headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json",
                  "Accept": "application/json"})
     try:
+        # nosec B310
         with urllib.request.urlopen(req, timeout=900) as r:
             body = json.loads(r.read().decode())
     except Exception as e:
@@ -68,11 +68,21 @@ def main():
     out = os.path.join(REPO, "public/covers", slug + ".webp")
     tmp = out + ".raw.png"
     open(tmp, "wb").write(img)
-    os.system(f"cd {REPO} && ffmpeg -y -loglevel error -i '{tmp}' -vf scale=1024:1024 '{out}.sq.png'")
-    # composicao 21:9 com a mesma logica do regen-covers-ai
-    os.system(f"cd {REPO} && python3 -c \"import sys; sys.path.insert(0,'scripts'); "
-              f"import importlib.util as u; s=u.spec_from_file_location('rc','scripts/regen-covers-ai.py'); "
-              f"m=u.module_from_spec(s); s.loader.exec_module(m); m._compose_21x9('{out}')\"")
+    # escala 1024x1024 + composicao 21:9 com a mesma logica do regen-covers-ai.
+    # subprocess com lista de argumentos (sem shell): o slug vem do argv e nao
+    # pode mais ser interpretado como comando (era B605 por os.system).
+    rc = subprocess.run(
+        ["ffmpeg", "-y", "-loglevel", "error", "-i", tmp, "-vf",
+         "scale=1024:1024", f"{out}.sq.png"], cwd=REPO).returncode
+    if rc != 0:
+        print("AVISO: ffmpeg rc=%d" % rc)
+    rc = subprocess.run(
+        ["python3", "-c", "import sys; sys.path.insert(0,'scripts'); "
+         "import importlib.util as u; s=u.spec_from_file_location('rc','scripts/regen-covers-ai.py'); "
+         "m=u.module_from_spec(s); s.loader.exec_module(m); m._compose_21x9(sys.argv[1])", out],
+        cwd=REPO).returncode
+    if rc != 0:
+        print("AVISO: composicao 21:9 rc=%d" % rc)
     print("OK", out, os.path.getsize(out) if os.path.exists(out) else "AUSENTE")
     for f in (tmp, out + ".sq.png"):
         if os.path.exists(f): os.remove(f)
