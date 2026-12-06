@@ -19,6 +19,7 @@ comportamento REAL. Nada de mock de logica: so o filesystem ehTroca.
 import importlib.util
 import os
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -89,7 +90,9 @@ def run_guard(mod, *flags):
 # check-tags.py — vocabulario canonico (Opcao C)
 # ---------------------------------------------------------------------------
 
-VOCAB_TS = os.path.join(ROOT, "src", "lib", "tag-vocab.ts")
+# Path, nao str: check-tags.py migrou para pathlib e chama VOCAB_TS.read_text().
+# Injetar str aqui quebrava 10 testes com AttributeError 'str' has no read_text.
+VOCAB_TS = Path(ROOT) / "src" / "lib" / "tag-vocab.ts"
 
 
 @pytest.fixture
@@ -338,11 +341,15 @@ class TestCheckSync:
         errors, _ = cls.check_sync()
         assert errors == []
 
-        # mesma data, projeto diferente => chaves diferentes => nao eh par
+        # mesma data, projeto diferente => chaves diferentes => nao eh par:
+        # o par some e o guard acusa "PT sem EN" (erro), nao warning. O
+        # invariante que este teste trava eh a CHAVE, nao a ausencia de erro.
         write_post(posts / "outro.mdx", project="yurumi", date="2026-12-05")
         errors, warnings = cls.check_sync()
-        assert errors == []
-        assert any("EN sem PT" in w or "Sem par" in w for w in warnings) or warnings
+        assert any("outro.mdx" in e for e in errors), "par desfeito precisa ser erro"
+        assert not any("outro.mdx" in w for w in warnings), "e nao virar warning"
+        # o par original continua intacto (nao foi arrastado pelo desemparelhamento)
+        assert not any("post.mdx" in e for e in errors)
 
 
 # ---------------------------------------------------------------------------
