@@ -1,5 +1,7 @@
-import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach } from 'vitest';
 import { createHmac } from 'node:crypto';
+import { existsSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 
 // Handlers REAIS de sessão/preview de post oculto (api/*.mjs).
 //
@@ -12,15 +14,45 @@ import { createHmac } from 'node:crypto';
 // Tema do gap da rodada: sem sessão, o preview do post oculto cai na tela de
 // cadastro (/ocultos) — e com o ambiente desconfigurado (ADMIN_SECRET ausente)
 // a resposta tem que falhar clara (503), não virar loop de redirect.
-vi.mock('../../data/preview-data.mjs', () => ({
-  default: {
-    'pt/post-de-teste': '<html data-project="teste">conteudo do post oculto</html>',
-    'en/post-de-teste': '<html data-project="teste">hidden post content</html>',
-  },
-}));
+
+// ── fixture do artefato de build (rodada 2, 06/12/2026) ────────────────────
+// data/preview-data.mjs é artefato de build: gitignored, gerado por
+// scripts/gen-preview-data.mjs durante o `pnpm build`. Num checkout limpo ele
+// NÃO existe — e o import estático de api/preview.mjs derrubava a COLETA da
+// suíte inteira com "Cannot find module '../data/preview-data.mjs'": o runner
+// media rc=1, 0 teste passava e a cobertura nunca era medida (o gap que esta
+// rodada fechou). `vi.mock` com factory não salva: o caminho do mock também
+// precisa resolver no disco.
+//
+// Cura: o teste provisiona o próprio fixture ANTES de importar o handler
+// (import dinâmico, resolvido no beforeAll) e restaura o estado original no
+// afterAll — build no disco ou não, a suíte roda igual.
+const DATA = fileURLToPath(new URL('../../data/preview-data.mjs', import.meta.url));
+const FIXTURE = [
+  '// fixture do teste de sessao (artefato de build simulado; nao versionado)',
+  'export default {',
+  '  \'pt/post-de-teste\': \'<html data-project="teste">conteudo do post oculto</html>\',',
+  '  \'en/post-de-teste\': \'<html data-project="teste">hidden post content</html>\',',
+  '};',
+  '',
+].join('\n');
+
+/** Conteudo original do artefato; undefined = nao existia no disco. */
+let dadosOriginais: string | undefined;
+let previewHandler: Handler;
+
+beforeAll(async () => {
+  dadosOriginais = existsSync(DATA) ? readFileSync(DATA, 'utf8') : undefined;
+  writeFileSync(DATA, FIXTURE, 'utf8');
+  previewHandler = (await import('../../api/preview.mjs')).default as Handler;
+});
+
+afterAll(() => {
+  if (dadosOriginais === undefined) rmSync(DATA, { force: true });
+  else writeFileSync(DATA, dadosOriginais, 'utf8');
+});
 
 import sessionHandler from '../../api/session.mjs';
-import previewHandler from '../../api/preview.mjs';
 
 const SEGREDO = 'segredo-de-teste-nao-e-o-de-producao';
 const MENSAGEM = 'lifelog-ocultos-v1';
