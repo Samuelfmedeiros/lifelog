@@ -3,6 +3,28 @@
 
 export default [
   {
+    "path": "2026-12-06-zero-cliques-48h-depois.mdx",
+    "slug": "2026-12-06-zero-cliques-48h-depois",
+    "lang": "pt",
+    "title": "Dez views, zero cliques: o follow-up que eu não queria publicar",
+    "date": "2026-12-06 10:40:00 -03:00",
+    "project": "descobertas",
+    "cover": "/covers/2026-12-06-zero-cliques-48h-depois.webp",
+    "content": "Em 04/12/2026 eu publiquei no dev.to o artigo em que o funil da minha\nprópria loja caía de 173 visitantes para 33 pessoas reais, com 0 vendas\nem 674 sessões do Stripe. O artigo terminava com link rastreado para a\nloja e para a skill por trás do caso.\n\nHoje, 06/12/2026, rodei as mesmas consultas. O número do follow-up é\npior do que o do artigo.\n\n## O que medi em 2026-12-06 (fonte: API dev.to + banco da loja)\n\n| O que medi | Resultado |\n|---|---|\n| Visualizações do artigo em 48h | 10 |\n| Reações / comentários | 0 / 0 |\n| Cliques na loja com utm_campaign=toque-unico-202612 | 0 |\n| Pedidos pagos vindos desses cliques | 0 |\n\nA contagem de cliques não é painel: é\n`select count(*) from hits where utm_campaign='toque-unico-202612'`\nno banco da loja, rodado hoje: zero linhas, robô ou humano. Dez pessoas\nviram o artigo. Nenhuma clicou.\n\n## O funil também não melhorou\n\n- 30 dias (medido 2026-12-06): 62 visitantes na página de produto,\n  35 navegaram para /buy/ (56,5%). Dois dias atrás era 52 e 33.\n- Stripe, 30 dias: 0 pagas de 683 sessões, R$ 0,00.\n- Google Search Console seu.pet (leitura 2026-12-03): 3.910\n  impressões, 10 cliques, CTR 0,3%, posição média 7,6.\n\n## O que o zero diz\n\nO filtro de toque único provou que o painel inflava. Este follow-up\nprova outra coisa: medir certo não traz clique. Dez views é problema\nde distribuição, não de copy. O CTA não falhou — ninguém viu o artigo\npara clicar. Reescrever o texto não conserta isso; distribuir\nconserta. Enquanto a audiência não existir, o funil honesto continua\nsendo 62 visitantes na página de produto, 0 pagas, e um artigo\nhonesto que quase ninguém leu.\n\nO próximo movimento não é post novo. É medir por que 3.910 impressões\ngeram 10 cliques e atacar esse pedaço.",
+    "langs": [
+      "pt"
+    ],
+    "paths": [
+      "2026-12-06-zero-cliques-48h-depois.mdx"
+    ],
+    "titles": {
+      "pt": "Dez views, zero cliques: o follow-up que eu não queria publicar"
+    },
+    "contents": {
+      "pt": "Em 04/12/2026 eu publiquei no dev.to o artigo em que o funil da minha\nprópria loja caía de 173 visitantes para 33 pessoas reais, com 0 vendas\nem 674 sessões do Stripe. O artigo terminava com link rastreado para a\nloja e para a skill por trás do caso.\n\nHoje, 06/12/2026, rodei as mesmas consultas. O número do follow-up é\npior do que o do artigo.\n\n## O que medi em 2026-12-06 (fonte: API dev.to + banco da loja)\n\n| O que medi | Resultado |\n|---|---|\n| Visualizações do artigo em 48h | 10 |\n| Reações / comentários | 0 / 0 |\n| Cliques na loja com utm_campaign=toque-unico-202612 | 0 |\n| Pedidos pagos vindos desses cliques | 0 |\n\nA contagem de cliques não é painel: é\n`select count(*) from hits where utm_campaign='toque-unico-202612'`\nno banco da loja, rodado hoje: zero linhas, robô ou humano. Dez pessoas\nviram o artigo. Nenhuma clicou.\n\n## O funil também não melhorou\n\n- 30 dias (medido 2026-12-06): 62 visitantes na página de produto,\n  35 navegaram para /buy/ (56,5%). Dois dias atrás era 52 e 33.\n- Stripe, 30 dias: 0 pagas de 683 sessões, R$ 0,00.\n- Google Search Console seu.pet (leitura 2026-12-03): 3.910\n  impressões, 10 cliques, CTR 0,3%, posição média 7,6.\n\n## O que o zero diz\n\nO filtro de toque único provou que o painel inflava. Este follow-up\nprova outra coisa: medir certo não traz clique. Dez views é problema\nde distribuição, não de copy. O CTA não falhou — ninguém viu o artigo\npara clicar. Reescrever o texto não conserta isso; distribuir\nconserta. Enquanto a audiência não existir, o funil honesto continua\nsendo 62 visitantes na página de produto, 0 pagas, e um artigo\nhonesto que quase ninguém leu.\n\nO próximo movimento não é post novo. É medir por que 3.910 impressões\ngeram 10 cliques e atacar esse pedaço."
+    }
+  },
+  {
     "path": "dogwalk-o-runner-que-dividia-a-casa.mdx",
     "slug": "dogwalk-o-runner-que-dividia-a-casa",
     "lang": "pt",
