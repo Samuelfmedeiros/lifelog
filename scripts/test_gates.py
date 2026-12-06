@@ -365,6 +365,7 @@ def content_env(tmp_path, monkeypatch):
     en.mkdir()
     monkeypatch.setattr(cpc, "POSTS_PT", pt)
     monkeypatch.setattr(cpc, "POSTS_EN", en)
+    monkeypatch.setattr(cpc, "ROOT", tmp_path)
     return cpc, pt, en
 
 
