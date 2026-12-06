@@ -67,6 +67,11 @@ export default tseslint.config(
     // Testes unitários (vitest) seguem a mesma regra dos e2e.
     files: ['src/**/*.test.{ts,tsx,js}'],
     rules: {
+      // 06/12/2026: esta regra faltava aqui (o bloco e2e já a tinha) e o
+      // parametro `_payload` do mock tipado de liberar.test.ts — exigido
+      // para `calls[0][0]` compilar (TS2493) — virava ERROR e derrubava o
+      // `pnpm lint` inteiro (rc=1) por um parametro ignorado de propósito.
+      '@typescript-eslint/no-unused-vars': ['warn', { argsIgnorePattern: '^_', varsIgnorePattern: '^_' }],
       'security/detect-non-literal-fs-filename': 'off',
       'security/detect-object-injection': 'off',
     },
