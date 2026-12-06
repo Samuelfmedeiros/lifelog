@@ -175,7 +175,9 @@ type Oculto = { path: string }
 
 async function chamaComCommits({ body, fs }: { body: Record<string, unknown>; fs?: Record<string, string> }) {
   const res = mockRes()
-  const commitFiles = vi.fn(async () => ({ commit: 'abc1234' }))
+  // assinatura tipada: sem parametro, o vitest infere `calls[0]` como tupla
+  // vazia e `calls[0][0]` nao compila (erro TS2493/TS2352 medido em 05/12).
+  const commitFiles = vi.fn(async (_payload: { files?: unknown[] }) => ({ commit: 'abc1234' }))
   // injeta o committer trocando o modulo ocultos-core
   vi.doMock('../../scripts/ocultos-core.mjs', () => ({
     flipHidden: (raw: string) => {
@@ -222,7 +224,7 @@ describe('releaseAtomic — caminho feliz', () => {
     expect(payload.released).toContain('meu-post')
     expect(commitFiles).toHaveBeenCalledTimes(1)
     // um unico commit carregando os 2 mdx + o data
-    const { files } = commitFiles.mock.calls[0][0] as { files: unknown[] }
+    const { files } = commitFiles.mock.calls[0][0] as unknown as { files: unknown[] }
     expect(files.length).toBe(3)
   })
 

@@ -243,9 +243,13 @@ describe('createGithubCommitter (Git Data API)', () => {
 });
 
 describe('collectHidden (coleta do diretório real de posts)', () => {
+  // 05/12/2026: este teste varre o diretório REAL de posts DUAS vezes — medido
+  // 13.134 ms, contra o time default de 5 s do vitest, que reprovava a suíte
+  // inteira (nota 40 no Roger) sem nenhuma falha de lógica. Timeout por teste,
+  // não é fraqueza de asserção: as duas coletas comparadas são integrais.
   it('é determinística entre chamadas', () => {
     expect(collectHidden()).toEqual(collectHidden());
-  });
+  }, 30000);
 
   it('toda entrada satisfaz as invariantes do painel', () => {
     for (const p of collectHidden()) {

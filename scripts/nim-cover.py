@@ -4,12 +4,15 @@
 Uso: python3 nim-cover.py <slug>
 Gera 1024x1024, compoe 21:9 com o _compose_21x9 do proprio repo e grava webp.
 """
-import base64, json, os, re, sys, urllib.request, io
+import base64, importlib.util, json, os, re, subprocess, sys, urllib.request
 
-REPO = "/home/samuel/projetos/projetos/lifelog"
+# Paths vem de ambiente com default — nada de caminho absoluto cravado no
+# código (o script roda em outro checkout/container sem aviso).
+REPO = os.environ.get("LIFELOG_REPO", "/home/samuel/projetos/projetos/lifelog")
+ENV_FILE = os.environ.get(
+    "HERMES_ENV", os.path.join(os.path.expanduser("~"), ".hermes", ".env"))
 sys.path.insert(0, os.path.join(REPO, "scripts"))
 import cover_brief  # noqa
-sys.path.insert(0, os.path.join(REPO, "scripts"))
 
 
 def env_key(path, name):
@@ -32,6 +35,25 @@ def meta(slug):
     return g("project") or "descobertas", g("title") or slug
 
 
+def compose_21x9(path):
+    """Compoe 21:9 no MESMO processo — sem shell e sem python -c aninhado.
+
+    regen-covers-ai.py tem guard `if __name__ == "__main__"`, então importar
+    o módulo não executa a CLI. O nome tem hífen: import normal não funciona,
+    daí o spec_from_file_location (é a forma padrão de importar módulo com
+    hífen, e aqui não passa por interpretador de comandos).
+    """
+    alvo = os.path.join(REPO, "scripts", "regen-covers-ai.py")
+    espec = importlib.util.spec_from_file_location("regen_covers_ai", alvo)
+    if espec is None or espec.loader is None:
+        # falha nomeada: sem isso, module_from_spec(None) estoura com
+        # AttributeError genérico e o motivo real (arquivo ausente) se perde.
+        raise FileNotFoundError(f"modulo de composicao nao carregavel: {alvo}")
+    mod = importlib.util.module_from_spec(espec)
+    espec.loader.exec_module(mod)
+    return mod._compose_21x9(path)
+
+
 def main():
     slug = sys.argv[1]
     project, title = meta(slug)
@@ -39,7 +61,7 @@ def main():
     prompt += (" Minimal flat illustration, bright light cream background, high key lighting, "
                "decisive color contrast, clean composition, absolutely no dark areas, "
                "no text, no letters, 16:9 wallpaper")
-    key = env_key("/home/samuel/.hermes/.env", "NVIDIA_API_KEY")
+    key = env_key(ENV_FILE, "NVIDIA_API_KEY")
     if not key:
         print("ERRO: NVIDIA_API_KEY ausente")
         return 2
@@ -68,11 +90,15 @@ def main():
     out = os.path.join(REPO, "public/covers", slug + ".webp")
     tmp = out + ".raw.png"
     open(tmp, "wb").write(img)
-    os.system(f"cd {REPO} && ffmpeg -y -loglevel error -i '{tmp}' -vf scale=1024:1024 '{out}.sq.png'")
-    # composicao 21:9 com a mesma logica do regen-covers-ai
-    os.system(f"cd {REPO} && python3 -c \"import sys; sys.path.insert(0,'scripts'); "
-              f"import importlib.util as u; s=u.spec_from_file_location('rc','scripts/regen-covers-ai.py'); "
-              f"m=u.module_from_spec(s); s.loader.exec_module(m); m._compose_21x9('{out}')\"")
+    # ffmpeg sem shell: era os.system com f-string (B605 HIGH, e injecao por
+    # slug/path). Lista de argumentos nao passa por interpretador de comandos.
+    r = subprocess.run(
+        ["ffmpeg", "-y", "-loglevel", "error", "-i", tmp,
+         "-vf", "scale=1024:1024", out + ".sq.png"],
+        cwd=REPO, capture_output=True, text=True)
+    if r.returncode != 0:
+        print("ERRO ffmpeg:", (r.stderr or r.stdout or "")[:300])
+    compose_21x9(out)
     print("OK", out, os.path.getsize(out) if os.path.exists(out) else "AUSENTE")
     for f in (tmp, out + ".sq.png"):
         if os.path.exists(f): os.remove(f)

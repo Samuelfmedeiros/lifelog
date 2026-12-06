@@ -59,7 +59,12 @@ export function shouldSend(key: string): boolean {
   try {
     return sessionStorage.getItem(key) !== '1';
   } catch {
-    return null as unknown as boolean; // sem storage: envia (melhor perder dedupe que o dado)
+    // 05/12/2026: devolvia `null` "como boolean" — que é FALSO, e todo
+    // chamador faz `if (!shouldSend(key)) return`, então sem storage
+    // (aba privativa, cookies bloqueados, node/SSR) NADA era enviado: o
+    // comentário dizia "envia" e o comportamento era o inverso. `true`
+    // entrega a regra declarada — perder o dedupe é melhor que perder o dado.
+    return true;
   }
 }
 

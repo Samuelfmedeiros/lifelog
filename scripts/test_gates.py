@@ -29,9 +29,28 @@ if SCRIPTS not in sys.path:
 
 
 def load(name):
-    """Importa scripts/<name>.py por caminho (hifen no nome)."""
-    path = os.path.join(SCRIPTS, name + ".py")
+    """Importa scripts/<name>.py por caminho (nome com hifen nao eh importavel).
+
+    05/12/2026: os guards foram renomeados de underscore para hifen
+    (check_tags -> check-tags, mesmo padrao dos scripts .mjs). O loader
+    continuava montando `<name>.py` e os 36 testes estouravam no setup com
+    FileNotFoundError — o runner media "pytest 0/40" e reprovava a camada
+    inteira sem rodar UM teste. Aceita os dois nomes e falha nomeada quando
+    nenhum existe, para o proximo rename nao quebrar em silencio.
+    """
+    path = None
+    for candidato in (name + ".py", name.replace("_", "-") + ".py"):
+        p = os.path.join(SCRIPTS, candidato)
+        if os.path.exists(p):
+            path = p
+            break
+    if path is None:
+        raise FileNotFoundError(
+            "modulo de guarda nao encontrado em %s: %s(.py|-%s.py)" % (SCRIPTS, name, name)
+        )
     spec = importlib.util.spec_from_file_location(name, path)
+    if spec is None or spec.loader is None:
+        raise ImportError("spec nao carregavel para %s (%s)" % (name, path))
     mod = importlib.util.module_from_spec(spec)
     sys.modules[name] = mod
     spec.loader.exec_module(mod)

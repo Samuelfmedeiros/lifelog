@@ -107,8 +107,14 @@ def _compose_21x9(path, w=2100, h=900):
     try:
         art = Image.open(path).convert("RGB")
     except Exception as exc:
-        print(f"  AVISO: nao abriu a capa para recorte 21:9 ({type(exc).__name__})")
-        return False
+        # Falha NOMEADA e propagada: antes era "AVISO" + return False, e o
+        # chamador (nim-cover.py) imprimia "OK <path> AUSENTE" — verde falso.
+        # Quem nao consegue compor a capa tem que saber pelo erro, nao pelo
+        # silent-return. O caminho entra na mensagem: sem ele nao da para
+        # diagnosticar qual capa quebrou.
+        raise FileNotFoundError(
+            f"nao abriu a capa para recorte 21:9: {path} ({type(exc).__name__}: {exc})"
+        ) from exc
     if abs(art.width / art.height - w / h) < 0.05:
         return True  # ja esta no padrao
 

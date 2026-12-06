@@ -92,10 +92,14 @@ def main() -> int:
     args = ap.parse_args()
 
     errors, warns, n = [], [], 0
+    # base derivada de POSTS_PT (e não de ROOT): quando o guard roda sobre
+    # outra raiz — testes, acervo externo — `p.relative_to(ROOT)` estoura
+    # ValueError e o relatório morre antes do primeiro post.
+    base = POSTS_PT.parent
     for directory, lang in ((POSTS_PT, "pt"), (POSTS_EN, "en")):
         for p in sorted(directory.glob("*.mdx")):
             n += 1
-            rel = str(p.relative_to(ROOT))
+            rel = str(p.relative_to(base)) if p.is_relative_to(base) else str(p)
             text, body, hidden = parse(p)
 
             if ABS_PATH.search(body):
