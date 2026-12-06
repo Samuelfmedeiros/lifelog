@@ -1,5 +1,14 @@
 # 📖 LifeLog — Session Hub
 
+## Sessão 2026-12-06 (rodada 3 do test-loop, worker `test`) — silêncios da camada Python
+
+- Gap da rodada repetia o da rodada 2 (`pytest: 0/40 — FAILED scripts/tests/test_campanha_antiempilhamento.py`): a coleta já estava curada (rodada 2), então medi o que sobrava. Três silêncios encontrados e fechados, todos com teste real:
+  1. **Guarda vácuo** — o predicado do `pytest.ini` estava enterrado no assert; ninguém provava que ele reprova o ini quebrado. Extraído para `ini_tem_testpaths()` e contra-provado em 5 variantes (sem a opção, apontando pra outro lugar, comentado, typo `testpath`, valor `scripts_old`).
+  2. **Opção fantasma** — `timeout = 60` (pytest-timeout) morava no `pytest.ini` sem plugin instalado: pytest 9.2.0 registra só anyio e emitia `Unknown config option: timeout` em TODA rodada (1 warning por execução) com teto inexistente. Medido: `faulthandler_timeout=3` com teste dormindo 30s só despeja traceback e o processo morre aos 30s — a opção core não mata. Removida a linha; teste novo reprova qualquer opção desconhecida no ini.
+  3. **Caminho inexistente lido como camada vazia** — `pytest <path que não existe>` imprime `no tests collected` ANTES do `ERROR` e sai rc=4; o parser que casa a primeira contagem lê 0. É a leitura que gerou o próprio gap (o path citado no gap, `scripts/tests/test_campanha_antiempilhamento.py`, não existe neste repo).
+- Novos: `scripts/test_coleta_guardas.py` (16 testes). Camada Python: 53 → **69 passed**, warnings fantasma 1 → 0. `unittest discover` 13/13. `vitest` dos arquivos afetados (artefato-de-build, lint-config, ocultos-core) verde; cobertura medida rc=0.
+- Push da branch `roger/lifelog-20261206-015144` bloqueado pelo guard de staging (aprovação do Samuel) — commits `eb79129` e `e0b91cb` locais, registro `work-ledger #3270`. Nada de CSS/layout/segurança tocado.
+
 ## Sessão 2026-11-27 (continuação) — gate de pixels no pipeline + falha rápida sem chave
 
 - **`scripts/cover_gate.py`** (novo): gate determinístico de capa — 2100×900, brightness ≥80%, branco ≤1%, bordas ≥120. `medir`/`passa`/`score`/`motivo_reprovacao`. `LIFELOG_COVER_TRIES` (default 3) controla tentativas.

@@ -1,5 +1,12 @@
 # 📋 CHANGELOG — LifeLog
 
+## [2026-12-06] - rodada 3 do test-loop (worker `test`): silêncios da camada Python fechados
+
+- `fix(pytest)` (`eb79129`): `pytest.ini` não declara mais `timeout = 60` — pytest-timeout **não está instalado** no interpretador do runner (pytest 9.2.0 registra só anyio), a opção era fantasma: 1 warning `Unknown config option` por rodada e teto contra hang inexistente. Medido: a opção core `faulthandler_timeout=3` com teste dormindo 30s só despeja traceback e morre aos 30s — não substitui.
+- `test` (`e0b91cb`): `scripts/test_coleta_guardas.py` — 16 testes novos com assert real, contra-provando o guarda da rodada 2 (`ini_tem_testpaths` isolado e reprovado em 5 variantes de ini quebrado; `contar()` com última contagem vencedora e `no tests collected` → None; caminho inexistente com rc≠0 e sem contagem legível; ini sem opção desconhecida; paridade de interpretador; teto de 30s na coleta medido em wall-clock; cada arquivo da camada coletando ≥1 teste sozinho).
+- Produção: só a extração do predicado em `scripts/test_coleta.py` (zero comportamento novo). Camada Python: **69 passed, 0 warnings** (antes 53 passed + 1 warning fantasma). `unittest discover` 13/13.
+- Push da branch `roger/lifelog-20261206-015144` bloqueado pelo guard de staging (aprovação do Samuel) — registro `work-ledger #3270`.
+
 ## [2026-11-27] (continuação) - gate de pixels no pipeline + falha rápida sem chave
 
 - `feat(covers)`: `scripts/cover_gate.py` mede dimensão/brightness/branco/bordas; `regen-covers-ai.py` tenta até `LIFELOG_COVER_TRIES` (3) variantes e só salva a que passa — antes, 3 de 10 capas reprovadas entrariam no ar.
