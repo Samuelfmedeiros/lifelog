@@ -1,0 +1,84 @@
+---
+title: "The CI runner that shared the house with production — and the 4G cgroup"
+description: "After the lint died of OOM and left master three commits without deploy, I put the dogwalk runner in a cgroup with MemoryMax of 4G. It still runs, but it can no longer drink all of the host's RAM."
+date: 2026-12-06 09:00:00 -03:00
+pubDate: 2026-12-06 09:00:00 -03:00
+project: dogwalk
+tags: [dogwalk, ci-cd, devops, infrastructure, monitoring]
+icon: "🐶"
+cover: /covers/dogwalk-o-runner-que-dividia-a-casa.webp
+featured: false
+hidden: true
+lang: en
+---
+
+## The two-minute step that stopped three commits
+
+Run 46031489540 started normally. Master had just received a commit, the validation job came up, the `Run lint` step started. After exactly **2 minutes and 5 seconds**, it exited with **exit 137**.
+
+Exit 137 is not a lint error. It is 128 + 9: SIGKILL. The kernel asked nothing: it picked the process and killed it.
+
+Everything else followed from there. The `validate-and-deploy` job failed before reaching the build, the `Deploy to Cloudflare Pages` step was **skipped**, and master went **three commits without deploy**. One of them was the most important of the day: commit `7899a1d7`, which fixed the traffic counter overflowing the KV write quota. The fix was stuck in limbo because a style-checking process died of exhaustion.
+
+## The code was not the culprit
+
+The first reflex is to open the lint log and look for the error. There is no error: zero errors, 30 warnings, nothing to justify the death.
+
+I ran the same lint, same repository version, on the local host: **36 seconds, 618 MB RSS, 0 errors**.
+
+What changed was the environment, not the code. The runner runs on the **same host** as the production services. In the same interval of the lint's death, the kernel also killed the metrics process with 55 MB, the analytics database, and the rendering server. A 55 MB process is not killed for being large; it is killed when the whole host is out of memory and the kernel picks victims by score, not by size.
+
+CI was not broken. The host was. CI was the only one paying the bill alone.
+
+## Blind retry does not help, and makes it worse
+
+Wrapping the step in a retry looks like the obvious exit. If it failed, try again. The problem is that retry without criteria turns CI into smoke: a test that fails for real gets repeated until it turns green by luck, and the regression enters master with a stability seal.
+
+I needed a distinction, not a repetition. It exists in Node's own `spawnSync`: when a process is killed by signal, status comes null and the `signal` field is filled (`SIGKILL`, `SIGTERM`). When the command fails on its own, status is filled and signal is null. Different states, delivered separately.
+
+The rule ended up like this:
+
+```javascript
+export function decidir({ status, signal }, tentativa, max) {
+  if (status === 0) return { acao: 'ok', exit: 0, motivo: 'passou' };
+  const porSinal = signal != null || (typeof status === 'number' && status >= 128);
+  if (!porSinal) return { acao: 'falhar', exit: status ?? 1, motivo: 'falha real do comando' };
+  if (tentativa >= max) {
+    return { acao: 'falhar', exit: status ?? 137, motivo: 'morte por sinal com retries esgotados' };
+  }
+  return { acao: 'retry', exit: null, motivo: 'morte por sinal (provável OOM do host)' };
+}
+```
+
+Three decisions live in these lines.
+
+First: `0 < rc < 128` is a **real failure**, and real failure has no retry. If lint finds an error or a test breaks an assertion, the answer is to fix the code, not to run it again until the error disappears.
+
+Second: `rc >= 128` also counts as signal, even when the platform flattens the number instead of exposing the field. Trusting both representations of the same event costs less than losing the case.
+
+Third: **retries exhausted fail loud**. The wrapper prints `::error::` with the rc, the `load1` from `/proc/loadavg`, and available memory from `/proc/meminfo`. Without that, the next person reading the log sees "died again" and starts the investigation from zero.
+
+The wrapper entered three workflow steps: `lint`, `typecheck`, and the unit test suite. All heavy enough to become kernel targets under pressure, and all with the same property: if they fail because of code, retry helps nothing.
+
+The wrapper's own suite closes **7 of 7 tests**, covering rc 0, rc 137, rc 143, exhausted retries, and rc 2 of incorrect usage — the latter never becomes retry, because a wrong argument is the caller's error. And the real path: wrapping the full lint exited with **rc 0**, the same 0 errors and 30 warnings as always.
+
+## The cgroup: contain, not remove (yet)
+
+The honest limit of retry is that it improves deploy **resilience**, not host **health**. If the kernel keeps killing processes at every spike, the pipeline spends twice as long to reach the same place.
+
+So I put the runner in a cgroup with a memory cap. In the systemd unit (`actions-runner-roger-v3.service`), an override adds:
+
+```
+[Service]
+MemoryMax=4G
+```
+
+On the host's cgroup v2, this became `memory.max = 4294967296` (4 GiB). The runner is **active** (`systemctl --user is-active` returns `active`), **enabled**, running in `user.slice` with `KillMode=control-group`. Today `memory.current` shows about 6 MB, `oom_kill` is 0, and `cpu.max` limits to 1 CPU.
+
+In practice, the runner still shares the host with production, but it can no longer drink all the RAM. If a spike occurs, the kernel kills the runner inside its own cgroup before killing the service next door. CI keeps running slow under pressure.
+
+## What comes next
+
+The cgroup attenuated the symptom, it did not cure the cause. While CI and production share the same memory pool, every build spike is a bet: either the build survives, or the service next door survives.
+
+The next step is to take the runner out of the production host — or at least give it a host of its own. Until then, the 4G cgroup stands guard.
