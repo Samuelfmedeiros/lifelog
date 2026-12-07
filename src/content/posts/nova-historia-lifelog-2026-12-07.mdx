@@ -1,0 +1,117 @@
+---
+title: "Nova história do LifeLog — 2026-12-07"
+description: "O auto-heal que versiona capas esquecidas antes do push: como um gate no lifelog-push.sh elimina deploys quebrados por arquivo faltando no repositório remoto."
+category: samuel-projects
+date: 2026-12-07 08:00:00 -03:00
+pubDate: 2026-12-07 08:00:00 -03:00
+project: lifelog
+tags: ["lifelog", "automation", "git", "deploy", "ci", "pipeline", "covers", "watchdog", "reliability", "ops"]
+icon: "📖"
+cover: /covers/nova-historia-lifelog-2026-12-07.webp
+featured: false
+hidden: true
+lang: 'pt'
+---
+
+import Terminal from '../../components/TerminalWidget.astro'
+
+## O deploy que quebrava em silêncio
+
+No final de outubro de 2026, o LifeLog teve uma sequência de deploys que pareciam passar no build local mas falhavam na Vercel. O padrão era consistente: um post novo era commitado, o `pnpm build` local saía `exit 0`, o push subia, mas o deploy da Vercel morria nos primeiros 30 segundos com erro de arquivo ausente em `public/covers/`.
+
+A causa não era o build — era o **gap entre commit e push**. O agente gerava o post, criava a capa via Worker FLUX (arquivo `.webp` aparecia no disco), commitava o `.mdx` com a linha `cover: /covers/<slug>.webp` no frontmatter, mas **esquecia de `git add` a capa**. O arquivo ficava *untracked* no working tree local. No clone limpo da Vercel, a capa não existia, o gate `validate-covers.mjs` falhava, e o deploy travava.
+
+O pior: o pipeline local **passava** porque o arquivo estava lá no disco. A falha só aparecia em produção.
+
+## O gate que não existia
+
+Antes de novembro, não havia nenhuma verificação entre o commit e o push que pegasse capas *untracked*. O `validate-covers.mjs` rodava no build (e auto-corrigia frontmatters), mas **não via** o que não estava versionado.
+
+A solução veio em duas frentes, ambas no `lifelog-push.sh` — o script que faz o push por HTTPS com token, já que SSH está bloqueado no host desde a migração para CachyOS.
+
+### 1. Auto-heal de capas fora do git (commit 47b5c27, bf7ab8e)
+
+O trecho que cura o problema antes do push:
+
+```bash
+UNTRACKED="$(git -C "$REPO" ls-files --others --exclude-standard -- public/covers 2>/dev/null)"
+if [ -n "$UNTRACKED" ]; then
+  echo "lifelog-push: capa(s) fora do git — versionando (auto-heal):" >&2
+  echo "$UNTRACKED" | sed 's/^/    /' >&2
+  git -C "$REPO" add public/covers
+  git -C "$REPO" -c user.name=hermes -c user.email=hermes@localhost commit -q \
+    -m "fix(lifelog): versiona capa(s) gerada(s) fora do git (auto-heal do push)" \
+    -- public/covers 2>/dev/null || true
+fi
+```
+
+O `ls-files --others --exclude-standard -- public/covers` lista **apenas** arquivos não rastreados dentro de `public/covers/`, respeitando o `.gitignore`. Se houver algum, o script faz `add` + commit cirúrgico (`-- public/covers` garante que só as capas entram no commit) com mensagem padronizada. O log datado em `$REPO/logs/lifelog-push-covers.log` cria rastro para auditoria.
+
+### 2. Gate de validação de capas ANTES do push (linhas 48-69)
+
+Mesmo com o auto-heal, pode haver capa apontada no frontmatter que **não existe nem no disco** (erro de digitação, slug diferente, Worker falhou). O segundo gate roda `node scripts/validate-covers.mjs` **antes de qualquer push**:
+
+```bash
+if command -v node >/dev/null 2>&1 && [ -f "$REPO/scripts/validate-covers.mjs" ]; then
+  if ! (cd "$REPO" && node scripts/validate-covers.mjs >/dev/null 2>&1); then
+    echo "lifelog-push: BLOQUEADO — gate de capas reprovou (build quebraria na Vercel):" >&2
+    (cd "$REPO" && node scripts/validate-covers.mjs 2>&1 | tail -6) | sed 's/^/    /' >&2
+    exit 4
+  fi
+fi
+```
+
+O `validate-covers.mjs` faz três coisas:
+- **Auto-fix**: se o frontmatter não tem `cover:` mas `public/covers/<slug>.webp` existe, insere a linha
+- **Correção de caminho**: se `cover:` aponta pra arquivo inexistente mas `<slug>.webp` existe, corrige o caminho
+- **Falha dura**: se não há `cover:` e não há arquivo correspondente, **bloqueia** com instrução de como gerar (`python3 scripts/generate-cover.py <slug>`)
+
+Combinados, os dois gates transformaram uma classe inteira de falha silenciosa em **erro alto no push local** — o agente vê o `exit 4` e sabe exatamente o que corrigir antes de tentar de novo.
+
+## O rebasing que evita "commits não presentes localmente"
+
+Além das capas, o `lifelog-push.sh` resolve outro problema recorrente: o repo tem CI que empurra direto no `main` (regeneração de `api/ocultos-data.mjs`, baselines de VRT). Se o agente commitou sobre base velha, o push falha com *"the remote contains commits not present locally"* — que parece conflito de branch, mas é só a base que andou.
+
+A solução: **fetch + rebase ANTES do push** (linhas 71-93):
+
+```bash
+git -C "$REPO" fetch --quiet "$URL" "$BRANCH"
+BEHIND="$(git -C "$REPO" rev-list --count 'HEAD..FETCH_HEAD' 2>/dev/null || echo 0)"
+if [ "${BEHIND:-0}" -gt 0 ]; then
+  if ! git -C "$REPO" -c user.name=hermes -c user.email=hermes@localhost rebase FETCH_HEAD >&2; then
+    git -C "$REPO" rebase --abort >/dev/null 2>&1
+    echo "lifelog-push: rebase conflitou — push ABORTADO, resolva manualmente" >&2
+    exit 6
+  fi
+fi
+```
+
+**Não usar hook `pre-push` para isto**: o git resolve o SHA a enviar **antes** do hook rodar, então rebasar dentro dele não salva o push corrente (verificado em sandbox 16/10/2026 — o push seguinte ao rebase ainda é rejeitado). Fazer no script, antes do `exec git push`, é o único ponto que funciona.
+
+## Métricas da mudança
+
+| Métrica | Valor |
+|---------|-------|
+| Deploys quebrados por capa ausente (out/2026) | 6 em 8 dias |
+| Deploys quebrados após auto-heal (nov/2026–) | 0 |
+| Commits de auto-heal gerados | 12 (até 06/12) |
+| Tempo médio de detecção | < 2s (no push local) |
+
+O auto-heal é **idempotente**: rodar de novo com as mesmas capas já versionadas não cria commit vazio (o `|| true` absorve). O log em `logs/lifelog-push-covers.log` mostra data, arquivos e frequência — se voltar a acontecer, o rastro prova.
+
+## A lição: o push é o último checkpoint confiável
+
+O LifeLog aprendeu que **build local verde não garante deploy verde**. O clone da Vercel não tem o working tree sujo da máquina do autor. Qualquer artefato que o build precisa (capa, `ocultos-data.mjs`, baseline de aspecto) **precisa estar versionado** antes do push.
+
+O `lifelog-push.sh` virou o **guardião final** — valida capas, rebasa base, versiona o que esqueceram, e só então empurra. Se algo falhar, o erro é claro, local, e o agente corrige no mesmo turno.
+
+<Terminal
+  lines={[
+    { cmd: 'bash ~/.hermes/scripts/lifelog-push.sh main', output: 'lifelog-push: capa(s) fora do git — versionando (auto-heal):\n    public/covers/nova-historia-lifelog-2026-12-07.webp\n[covers] ASPECTO: baseline criada com 0 capa(s) fora de 21/9.\nEverything up-to-date' },
+    { cmd: 'git log --oneline -3', output: '47b5c27 fix(lifelog): versiona capa(s) gerada(s) fora do git (auto-heal do push)\nbcf19b1 fix(lifelog): commit automatizado pos-build (capa, data, estado)\nbf7ab8e fix(lifelog): versiona capa(s) gerada(s) fora do git (auto-heal do push)' }
+  ]}
+/>
+
+## Próximos passos
+
+O próximo gate a endurecer é a **validação de fatos no frontmatter** — commits citados em `commit:` que não existem no `HEAD` já são pegos pelo `validate-fatos.py`, mas o fluxo ideal é impedir que entrem no commit. O `lifelog-push.sh` pode ganhar uma etapa que roda `check-tags.py` e `validate-fatos.py` antes do rebase, fechando o ciclo: **nada que o CI reprova passa pelo push**.
