@@ -17,26 +17,27 @@ function makeWorld() {
     now += ms;
   };
 
-  const win: any = {
-    addEventListener: (type: string, fn: EventListener, opts?: any) => {
+  const win = {
+    addEventListener: (type: string, fn: EventListener, opts?: boolean | AddEventListenerOptions) => {
       listeners.push({ type, fn, opts });
     },
-    removeEventListener: (type: string, fn: EventListener, opts?: any) => {
+    removeEventListener: (type: string, fn: EventListener, opts?: boolean | AddEventListenerOptions) => {
       removed.push({ type, fn, opts });
     },
     scrollY: 0,
     innerHeight: 800,
     dispatchEvent: () => true,
+    op: () => undefined,
   };
 
-  const doc: any = {
+  const doc = {
     documentElement: { lang: 'pt-BR', scrollHeight: 3000 },
     location: { pathname: '/post/x' },
     querySelectorAll: () => [],
-    addEventListener: (type: string, fn: EventListener, opts?: any) => {
+    addEventListener: (type: string, fn: EventListener, opts?: boolean | AddEventListenerOptions) => {
       listeners.push({ type, fn, opts });
     },
-    removeEventListener: (type: string, fn: EventListener, opts?: any) => {
+    removeEventListener: (type: string, fn: EventListener, opts?: boolean | AddEventListenerOptions) => {
       removed.push({ type, fn, opts });
     },
     visibilityState: 'visible',
@@ -100,7 +101,7 @@ let realNow: (() => number) | null = null;
 
 function mockNow(w: World) {
   realNow = Date.now;
-  (Date as any).now = () => w.now;
+  (Date as unknown as { now: () => number }).now = () => w.now;
 }
 
 function install(w: World, opts: Record<string, unknown> = {}) {
@@ -122,7 +123,7 @@ function install(w: World, opts: Record<string, unknown> = {}) {
 beforeEach(() => vi.unstubAllGlobals());
 afterEach(() => {
   if (realNow) {
-    (Date as any).now = realNow;
+    (Date as unknown as { now: () => number }).now = realNow;
     realNow = null;
   }
   vi.restoreAllMocks();
@@ -139,7 +140,7 @@ describe('initEngagement — scroll', () => {
 
     const marcar = (y: number) => {
       w.win.scrollY = y;
-      scrollFn!({} as any);
+      scrollFn!({} as unknown as Event);
     };
     marcar(550); // 25% de (3000 - 800)
     marcar(1100); // 50%
@@ -165,9 +166,9 @@ describe('initEngagement — scroll', () => {
     install(w, { trackClicks: false, trackVitals: false, trackErrors: false });
     const scrollFn = w.listeners.find((l) => l.type === 'scroll')!.fn;
     w.win.scrollY = 550; // 25%
-    scrollFn!({} as any);
+    scrollFn!({} as unknown as Event);
     w.win.scrollY = 700; // ~31% — proximo marco seria 50, nao cruzou
-    scrollFn!({} as any);
+    scrollFn!({} as unknown as Event);
     expect(w.events.filter((e) => e[1] === 'scroll_depth')).toHaveLength(1);
   });
 });
@@ -183,15 +184,15 @@ describe('initEngagement — secoes', () => {
     expect(io).toBeDefined();
 
     w.advance(1000); // entra em 1000
-    io([{ target: el, isIntersecting: true }] as any);
+    io([{ target: el, isIntersecting: true }] as unknown[]);
     w.advance(600); // agora 1600, permaneceu apenas 600ms
-    io([{ target: el, isIntersecting: false }] as any); // ruido de passagem rapida
+    io([{ target: el, isIntersecting: false }] as unknown[]); // ruido de passagem rapida
     expect(w.events.filter((e) => e[1] === 'section_time')).toHaveLength(0);
 
     w.advance(1500); // agora 3100
-    io([{ target: el, isIntersecting: true }] as any); // entra de novo em 3100
+    io([{ target: el, isIntersecting: true }] as unknown[]); // entra de novo em 3100
     w.advance(1000); // agora 4100, permaneceu 1000ms
-    io([{ target: el, isIntersecting: false }] as any);
+    io([{ target: el, isIntersecting: false }] as unknown[]);
     const sections = w.events.filter((e) => e[1] === 'section_time');
     expect(sections).toHaveLength(1);
     expect(sections[0][2]).toMatchObject({ section: 'hero', ms: 1000 });
@@ -283,7 +284,7 @@ describe('initEngagement — tempo de pagina', () => {
     w.advance(1500); // now 2500, visibleSince = 1000
     w.doc.visibilityState = 'hidden';
     const visFn = w.listeners.find((l) => l.type === 'visibilitychange')!.fn;
-    visFn!({} as any);
+    visFn!({} as unknown as Event);
     const t = w.events.filter((e) => e[1] === 'engagement_time');
     expect(t).toHaveLength(1);
     expect(t[0][2].ms).toBe(1500);
@@ -299,7 +300,7 @@ describe('initEngagement — tempo de pagina', () => {
     });
     w.advance(500); // now 1500, visibleSince = 1000
     w.doc.visibilityState = 'hidden';
-    w.listeners.find((l) => l.type === 'visibilitychange')!.fn!({} as any);
+    w.listeners.find((l) => l.type === 'visibilitychange')!.fn!({} as unknown as Event);
     expect(w.events.filter((e) => e[1] === 'engagement_time')).toHaveLength(0);
   });
 
@@ -313,7 +314,7 @@ describe('initEngagement — tempo de pagina', () => {
     });
     w.advance(1500);
     const flushFn = w.listeners.find((l) => l.type === 'pagehide')!.fn;
-    flushFn!({} as any);
+    flushFn!({} as unknown as Event);
     expect(w.events.filter((e) => e[1] === 'engagement_time')[0][2].ms).toBe(1500);
   });
 });

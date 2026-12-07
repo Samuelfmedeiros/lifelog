@@ -228,7 +228,7 @@ test.describe('Verificacao de ocultos no frontend', () => {
       const parts: string[] = [];
       for (const s of Array.from(document.querySelectorAll('script'))) {
         if (s.src) {
-          try { parts.push(await (await fetch(s.src)).text()); } catch {}
+          try { parts.push(await (await fetch(s.src)).text()); } catch { /* script inline-externo indisponivel: segue sem ele */ }
         } else {
           parts.push(s.textContent || '');
         }
