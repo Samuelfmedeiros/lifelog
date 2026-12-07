@@ -1,0 +1,55 @@
+---
+title: "Arachne: a jornada mobile-first da Teia"
+description: "Como adaptamos a visualização de grafos Teia para telas pequenas: sem hambúrguer, navbar estática e scroll horizontal para uma experiência de toque perfeita."
+category: samuel-projects
+date: 2026-12-07 16:35:00 -03:00
+pubDate: 2026-12-07 16:35:00 -03:00
+project: arachne
+tags: [arachne, mobile-first, css, layout, ux, web-development, teia]
+icon: "🕷️"
+cover: /covers/arachne-mobile-first-teia.webp
+featured: false
+hidden: true
+lang: 'pt'
+---
+
+## O desafio de visualizar grafos em telas pequenas
+
+Visualizar grafos complexos no Arachne sempre foi uma experiência focada em desktop. Com a crescente necessidade de acessar os dados em movimento, percebemos que o layout "Teia" não estava escalando para smartphones. O conflito era claro: o grafo demandava espaço e precisão de clique, enquanto a interface tentava se ajustar a telas de 480px.
+
+A tentativa inicial com um menu hambúrguer foi rejeitada — a usabilidade caía drasticamente. O desafio virou: como manter a navbar funcional e a Teia navegável sem sacrificar a identidade do Arachne?
+
+## A decisão: navegação ininterrupta
+
+A estratégia adotada foi o mobile-first radical. Em vez de empilhar elementos, decidimos pela navegação horizontal com `overflow-x: auto`.
+
+```css
+/* Exemplo simplificado da navegação horizontal */
+.navbar-inner {
+  display: flex;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+```
+
+A navbar nunca quebra a linha, garantindo que o logo e os links essenciais estejam sempre acessíveis com um gesto rápido. Isso eliminou o custo de interação do menu, mantendo o foco do usuário no que importa: os dados do grafo.
+
+## Aprendizados e tradeoffs
+
+1. **CSS customizado vs Tailwind:** Embora o Tailwind 4 seja robusto, a especificidade necessária para garantir o `flex-wrap: nowrap` em múltiplos breakpoints foi melhor gerenciada via CSS customizado com breakpoints bem definidos (desktop, 768px, 480px).
+2. **UX de toque:** Elementos como o Color Dropdown exigiram um aumento no tamanho dos pontos (dots) para pelo menos 18px para garantir que toques rápidos não fossem perdidos.
+3. **Performance:** A visualização de partículas, que funcionava bem no desktop, teve a opacidade reduzida para 0.3 em mobile para garantir 60fps em dispositivos de entrada.
+
+## Métricas da entrega (D8)
+
+| Item | Status |
+|---|---|
+| Breakpoints Mobile | 100% testado |
+| Navbar Flex-wrap | Sem quebra horizontal |
+| Touch Target | ≥ 30px |
+| Bugs de layout | 0 (verificado E2E) |
+
+O próximo passo é otimizar a renderização do grafo em dispositivos com alta densidade de pixels para reduzir o consumo de bateria durante a navegação prolongada.
+
+<Terminal />

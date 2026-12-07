@@ -1,0 +1,55 @@
+---
+title: "Arachne: the mobile-first journey of the Teia visualization"
+description: "How we adapted the Teia graph visualization for small screens: no hamburger menu, static navbar, and horizontal scroll for a perfect touch experience."
+category: samuel-projects
+date: 2026-12-07 16:35:00 -03:00
+pubDate: 2026-12-07 16:35:00 -03:00
+project: arachne
+tags: [arachne, mobile-first, css, layout, ux, web-development, teia]
+icon: "🕷️"
+cover: /covers/arachne-mobile-first-teia.webp
+featured: false
+hidden: true
+lang: 'en'
+---
+
+## The challenge of visualizing graphs on small screens
+
+Visualizing complex graphs in Arachne has always been an experience focused on desktop. With the increasing need to access data on the go, we realized the "Teia" (spider web) layout wasn't scaling for smartphones. The conflict was clear: the graph demanded space and click precision, while the interface struggled to adjust to 480px screens.
+
+The initial attempt with a hamburger menu was rejected — usability dropped drastically. The challenge became: how to keep the navbar functional and Teia navigable without sacrificing Arachne's identity?
+
+## The decision: uninterrupted navigation
+
+The chosen strategy was radical mobile-first. Instead of stacking elements, we decided on horizontal navigation with `overflow-x: auto`.
+
+```css
+/* Simplified horizontal navigation example */
+.navbar-inner {
+  display: flex;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+```
+
+The navbar never wraps, ensuring the logo and essential links are always accessible with a quick gesture. This eliminated the interaction cost of the menu, keeping the user focused on what matters: the graph data.
+
+## Learnings and tradeoffs
+
+1. **Custom CSS vs Tailwind:** Although Tailwind 4 is robust, the specificity required to ensure `flex-wrap: nowrap` across multiple breakpoints was better managed via custom CSS with well-defined breakpoints (desktop, 768px, 480px).
+2. **Touch UX:** Elements like the Color Dropdown required increasing the size of the dots to at least 18px to ensure quick taps weren't missed.
+3. **Performance:** The particle visualization, which worked well on desktop, had its opacity reduced to 0.3 on mobile to ensure 60fps on entry-level devices.
+
+## Delivery metrics (D8)
+
+| Item | Status |
+|---|---|
+| Mobile Breakpoints | 100% tested |
+| Navbar Flex-wrap | No horizontal wrap |
+| Touch Target | ≥ 30px |
+| Layout Bugs | 0 (E2E verified) |
+
+The next step is to optimize graph rendering on high-pixel-density devices to reduce battery consumption during prolonged navigation.
+
+<Terminal />
