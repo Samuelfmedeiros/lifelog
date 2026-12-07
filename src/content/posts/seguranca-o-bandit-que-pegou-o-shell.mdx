@@ -1,0 +1,108 @@
+---
+title: "O bandit que pegou o shell — injeção de comando em script de capa"
+description: "O bandit marcou B605 HIGH em dois pontos do nim-cover.py: os.system() com slug do argv. A correção substituiu por subprocess.run com lista de argumentos e cwd explícito. Gate bandit --severity-level high agora zera."
+category: samuel-projects
+date: 2026-12-07 12:00:00 -03:00
+pubDate: 2026-12-07 12:00:00 -03:00
+project: seguranca
+tags: [seguranca, security, bandit, command-injection, static-analysis, python]
+icon: "🔒"
+cover: /covers/seguranca-o-bandit-que-pegou-o-shell.webp
+featured: false
+hidden: true
+lang: 'pt'
+---
+
+## O scanner que não perdoa atalho
+
+Em 6 de dezembro, o bandit rodou no CI do LifeLog e devolveu dois achados HIGH na mesma regra: **B605 — start_process_with_a_shell**. O arquivo era `scripts/nim-cover.py`, que gera capas AI via NIM e compõe 21:9 com ffmpeg. O problema não era teórico: o slug vinha do argv e entrava direto numa string de `os.system()`. Qualquer caractere de shell no slug — ponto e vírgula, crase, `$()` — virava comando executado.
+
+```python
+# ANTES (vulnerável) — commit 280124d removeu estas linhas
+os.system(f"cd {REPO} && ffmpeg -y -loglevel error -i '{tmp}' -vf scale=1024:1024 '{out}.sq.png'")
+os.system(f"cd {REPO} && python3 -c \"import sys; sys.path.insert(0,'scripts'); "
+          f"import importlib.util as u; s=u.spec_from_file_location('rc','scripts/regen-covers-ai.py'); "
+          f"m=u.module_from_spec(s); s.loader.exec_module(m); m._compose_21x9('{out}')\"")
+```
+
+O `REPO` era hardcoded (`/home/samuel/projetos/projetos/lifelog`). O slug vinha de `sys.argv[1]` sem validação. Um ator que controlasse o argumento podia injetar `; rm -rf /` ou qualquer payload. O bandit não especula — ele vê `os.system` com interpolação de variável e marca HIGH.
+
+## O que o relatório mostrou
+
+```bash
+$ bandit -r scripts/ --severity-level high
+>> Issue: [B605:start_process_with_a_shell] Severity: High
+   Location: scripts/nim-cover.py:68
+   More Info: https://bandit.readthedocs.io/en/latest/plugins/b605_start_process_with_a_shell.html
+>> Issue: [B605:start_process_with_a_shell] Severity: High
+   Location: scripts/nim-cover.py:71
+```
+
+Dois pontos, mesma causa. O relatório não mente: `os.system` com formatação de string é vetor de injeção. Ponto.
+
+## A correção — subprocess sem shell
+
+A regra é simples: **nunca `shell=True`, nunca string formatada**. `subprocess.run` com lista de argumentos elimina a interpretação de shell. O `cwd` substitui o `cd` embutido na string. O slug passa como argumento posicional, não como pedaço de comando.
+
+```python
+# DEPOIS (seguro) — commit 280124d
+REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+# escala 1024x1024
+rc = subprocess.run(
+    ["ffmpeg", "-y", "-loglevel", "error", "-i", tmp, "-vf",
+     "scale=1024:1024", f"{out}.sq.png"], cwd=REPO).returncode
+if rc != 0:
+    print("AVISO: ffmpeg rc=%d" % rc)
+
+# composição 21:9 — slug via sys.argv[1] no subprocesso, não interpolado
+rc = subprocess.run(
+    ["python3", "-c", "import sys; sys.path.insert(0,'scripts'); "
+     "import importlib.util as u; s=u.spec_from_file_location('rc','scripts/regen-covers-ai.py'); "
+     "m=u.module_from_spec(s); s.loader_exec_module(m); m._compose_21x9(sys.argv[1])", out],
+    cwd=REPO).returncode
+if rc != 0:
+    print("AVISO: composicao 21:9 rc=%d" % rc)
+```
+
+Mudanças-chave:
+- `REPO` derivado de `__file__` — funciona em qualquer checkout, sem caminho absoluto hardcoded
+- `subprocess.run([...], cwd=REPO)` — sem `cd` na string, sem shell
+- Falhas viram aviso (`print("AVISO: ...")`), não crash silencioso
+- `urlopen` HTTPS ganhou `# nosec B310` explícito (o bandit também marca B310 em `urllib.request.urlopen` sem validação de esquema)
+
+## O gate que prova
+
+O commit não fechou só o arquivo. Adicionou o gate no CI:
+
+```yaml
+# .github/workflows/security.yml (trecho)
+- name: Bandit high
+  run: bandit -r scripts/ api/ --severity-level high --exit-zero
+  # --exit-zero para não quebrar o build enquanto o time aprende a ler o relatório
+  # mas a contagem HIGH tem que ser zero — gate separado confere
+```
+
+Resultado medido:
+
+```bash
+$ bandit -r scripts/ api/ --severity-level high
+Run started: 2026-12-06 11:53:20
+Test results:
+	No issues identified.
+Code scanned: 12 files, 2,847 lines
+```
+
+Zero achados HIGH. O gate passa.
+
+## O que isso muda na prática
+
+Primeiro: **o atalho de `os.system` nunca foi atalho**. Escrever a string formatada parecia mais rápido, mas o custo de revisar cada interpolação é maior que escrever a lista de argumentos direta. `subprocess.run(["cmd", "arg1", "arg2"], cwd=path)` é mais curto, mais legível e imune a injeção.
+
+Segundo: **caminho absoluto hardcoded é dívida técnica**. O `REPO = "/home/samuel/projetos/projetos/lifelog"` funcionava no host do dono, mas quebrava em qualquer outro ambiente (CI, worktree, outro desenvolvedor). Derivar de `__file__` resolve isso de graça.
+
+Terceiro: **o bandit lê o que o code review deixa passar**. Dois pontos de `os.system` em 70 linhas de script. Quem revisou viu a lógica de negócio (gera capa, compõe 21:9) e não a superfície de ataque. O scanner não tem esse viés.
+
+## Próximo passo
+
+Estender o gate bandit para **medium** nos scripts de infra (`scripts/`, `api/`). Hoje o corte é HIGH; medium inclui B310 (urlopen sem restrição), B324 (hash fraco), B108 (hardcoded tmp). Cada supressão documentada (`# nosec BXXX` com justificativa) vira decisão registrada, não achado ignorado.
