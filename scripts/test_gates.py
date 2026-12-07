@@ -270,6 +270,55 @@ class TestMainCheckTags:
         assert rc2 == 0
         assert "0 erros" in out2
 
+    def test_fix_anonima_alias_e_garante_tag_projeto(self, tags_env, capsys):
+        # --fix deve canonicalizar alias (Capa -> covers) e garantir a tag do projeto
+        ct, pt, en = tags_env
+        write_post(pt / "post.mdx", tags=("Capa", "lifelog"), project="lifelog")
+        write_post(en / "post.mdx", tags=("capa", "lifelog"), project="lifelog")
+        rc = run_guard(ct, "--fix")
+        out = capsys.readouterr().out
+        assert rc == 0
+        raw_pt = (pt / "post.mdx").read_text(encoding="utf-8", newline="")
+        assert "tags: [covers, lifelog]" in raw_pt
+        # passa limpo na rodada seguinte
+        rc2 = run_guard(ct)
+        out2 = capsys.readouterr().out
+        assert rc2 == 0
+        assert "0 erros" in out2
+
+    def test_tags_multi_line_bloco_e_erro(self, tags_env, capsys, tmp_path):
+        # E4: tags em bloco YAML multi-line
+        ct, pt, en = tags_env
+        p = pt / "post.mdx"
+        p.write_text(
+            "---\r\nproject: lifelog\r\ntags:\r\n  - lifelog\r\n  - covers\r\n---\r\ncorpo\r\n",
+            encoding="utf-8", newline="",
+        )
+        rc = run_guard(ct, "--strict")
+        out = capsys.readouterr().out
+        assert rc == 1
+        assert "E4" in out
+
+    def test_w1_tag_unica_global_ruido(self, tags_env, capsys):
+        # W1: tag valida do vocab que ocorre apenas 1 vez globalmente = ruido
+        ct, pt, en = tags_env
+        # so um post PT (sem par EN): cada tag conta 1 vez -> W1
+        write_post(pt / "post.mdx", tags=("lifelog", "covers"))
+        rc = run_guard(ct)
+        out = capsys.readouterr().out
+        assert rc == 0
+        assert "W1" in out
+        assert "covers" in out
+
+    def test_skip_pula_arquivo_da_outra_sessao(self, tags_env, capsys):
+        # --skip ignora arquivo em edicao por outra sessao
+        ct, pt, en = tags_env
+        write_post(pt / "post.mdx", tags=("lifelog", "tag-inventada-xyz"))
+        write_post(en / "post.mdx", tags=("lifelog", "tag-inventada-xyz"))
+        rc = run_guard(ct, "--strict", "--skip", "post")
+        out = capsys.readouterr().out
+        assert rc == 0, "--skip deve pular o arquivo e nao bloquear"
+
 
 # ---------------------------------------------------------------------------
 # check-lang-sync.py — par PT/EN
@@ -350,6 +399,19 @@ class TestCheckSync:
         assert not any("outro.mdx" in w for w in warnings), "e nao virar warning"
         # o par original continua intacto (nao foi arrastado pelo desemparelhamento)
         assert not any("post.mdx" in e for e in errors)
+
+    def test_hidden_pt_sem_en_nao_erro(self, sync_env):
+        # hidden: true eh fixture de release, nao exige par EN
+        cls, posts = sync_env
+        write_post(posts / "post.mdx", hidden=True, title="So PT")
+        errors, _ = cls.check_sync()
+        assert errors == []
+
+    def test_extract_fields_hidden_boolean(self, sync_env):
+        cls, posts = sync_env
+        p = write_post(posts / "post.mdx", hidden=True)
+        f = cls.extract_fields(p)
+        assert f["hidden"] == "true"
 
 
 # ---------------------------------------------------------------------------
@@ -463,3 +525,13 @@ class TestMainCheckPostContent:
         write_post(en / "b.mdx")
         run_content(cpc)
         assert "2 posts" in capsys.readouterr().out
+
+    def test_w1_bloco_operacao_meio_nao_bloqueia(self, content_env, capsys):
+        # W1: bloco de operacao no meio do corpo nao bloqueia (pode ser assunto)
+        cpc, pt, en = content_env
+        body = ("\nVeja como:\n\n```bash\nnpx playwright test\n```\n\n"
+                "Mas isso eh so um exemplo, o post continua.\n")
+        write_post(pt / "post.mdx", body=body)
+        assert run_content(cpc, "--strict") == 0
+        out = capsys.readouterr().out
+        assert "0 erros" in out

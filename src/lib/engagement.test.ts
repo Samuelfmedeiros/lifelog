@@ -3,6 +3,8 @@ import {
   SCROLL_MARKS,
   engagementKey,
   emit,
+  initEngagement,
+  markSent,
   nextMark,
   scrollPct,
   shouldSend,
@@ -81,5 +83,89 @@ describe('emit', () => {
   it('sem window e silencioso', () => {
     vi.stubGlobal('window', undefined);
     expect(() => emit('x', {})).not.toThrow();
+  });
+});
+
+describe('markSent', () => {
+  beforeEach(() => vi.unstubAllGlobals());
+
+  it('grava 1 no sessionStorage', () => {
+    const data = new Map<string, string>();
+    vi.stubGlobal('sessionStorage', {
+      getItem: (k: string) => data.get(k) ?? null,
+      setItem: (k: string, v: string) => void data.set(k, v),
+    });
+    markSent('k');
+    expect(data.get('k')).toBe('1');
+  });
+
+  it('engole erro quando storage indisponível', () => {
+    vi.stubGlobal('sessionStorage', {
+      getItem: () => { throw new Error('no storage'); },
+      setItem: () => { throw new Error('no storage'); },
+    });
+    expect(() => markSent('k')).not.toThrow();
+  });
+});
+
+describe('initEngagement', () => {
+  beforeEach(() => vi.unstubAllGlobals());
+
+  it('retorna no-op quando window nao existe', () => {
+    vi.stubGlobal('window', undefined);
+    const cleanup = initEngagement({ site: 'lifelog' });
+    expect(typeof cleanup).toBe('function');
+    expect(() => cleanup()).not.toThrow();
+  });
+
+  it('retorna no-op quando document nao existe', () => {
+    vi.stubGlobal('window', {});
+    vi.stubGlobal('document', undefined);
+    const cleanup = initEngagement({ site: 'lifelog' });
+    expect(typeof cleanup).toBe('function');
+    expect(() => cleanup()).not.toThrow();
+  });
+
+  it('retorna no-op quando tracking desabilitado (DNT)', () => {
+    vi.stubGlobal('window', {});
+    vi.stubGlobal('document', { documentElement: { lang: 'pt-BR' } });
+    vi.stubGlobal('navigator', { doNotTrack: '1' } as unknown as Navigator);
+    const cleanup = initEngagement({ site: 'lifelog' });
+    expect(typeof cleanup).toBe('function');
+    expect(() => cleanup()).not.toThrow();
+  });
+
+  it('instala e remove listener de scroll via cleanup', () => {
+    const listeners: Array<{ type: string; fn: EventListener; opts?: boolean | AddEventListenerOptions }> = [];
+    const removed: Array<{ type: string; fn: EventListener; opts?: boolean | AddEventListenerOptions }> = [];
+    const win = {
+      addEventListener: (type: string, fn: EventListener, opts?: boolean | AddEventListenerOptions) => {
+        listeners.push({ type, fn, opts });
+      },
+      removeEventListener: (type: string, fn: EventListener, opts?: boolean | AddEventListenerOptions) => {
+        removed.push({ type, fn, opts });
+      },
+      scrollY: 0,
+      innerHeight: 800,
+    } as unknown as Window;
+    const doc = {
+      documentElement: { lang: 'pt-BR', scrollHeight: 3000 },
+      location: { pathname: '/x' },
+      querySelectorAll: () => [],
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      visibilityState: 'visible',
+    } as unknown as Document;
+    vi.stubGlobal('window', win);
+    vi.stubGlobal('document', doc);
+    vi.stubGlobal('location', { pathname: '/x' } as unknown as Location);
+    vi.stubGlobal('navigator', {} as unknown as Navigator);
+
+    const cleanup = initEngagement({ site: 'lifelog' });
+    // onScroll foi chamado imediatamente (linha 113 do modulo) -> deve ter add scroll listener
+    expect(listeners.some((l) => l.type === 'scroll')).toBe(true);
+
+    cleanup();
+    expect(removed.some((l) => l.type === 'scroll')).toBe(true);
   });
 });
