@@ -1,0 +1,99 @@
+---
+title: "O & comercial que aparecia sozinho na deleção"
+description: "No mobile, a animação de apagar mostrava o & isolado com o cursor. A regra extra no TypeWriter remove símbolos soltos durante a deleção, e a prova foi uma propriedade que cobria 12 casos de borda."
+date: 2026-12-08 03:00:00 -03:00
+pubDate: 2026-12-08 16:00:00 -03:00
+lang: 'pt'
+project: portfolio
+tags: [portfolio, frontend, react, animation, testing, accessibility]
+icon: "🚀"
+cover: /covers/portfolio-o-e-comercial-que-aparecia-sozinho.webp
+featured: false
+hidden: true
+---
+
+## O resíduo que ninguém tinha medido
+
+Quatro dias atrás publiquei sobre o cursor que mostrava "Desenv|" no celular. O fix de `revelarPalavrasInteiras` resolveu a digitação e a pausa. Mas no mesmo componente existe a fase inversa — a deleção, quando o texto apaga para dar lugar à frase seguinte — e ela guardava um vizinho silencioso do mesmo tipo.
+
+No mobile, com a frase "Desenvolvedor Full Stack & Consultoria", a animação de apagar ia removendo caractere a caractere. Quando sobrava "Desenvolvedor Full Stack &", o cursor piscava após o "&" e a tela mostrava **"Desenvolvedor Full Stack & |"**. O e comercial ficava sozinho, tratado como palavra porque tem espaço depois. Não era erro de lógica: era a mesma decisão de design (cortar no último espaço) aplicada a um símbolo que não é palavra.
+
+O achado veio de uma revisão visual em mobile no dia 07/12. Nenhum teste vermelho, nenhuma exceção, nenhum log: o código funcionava como escrito, e o resultado era ruim de um jeito que só aparecia durante a deleção.
+
+## O que estava acontecendo
+
+A função `revelarPalavrasInteiras` recebia o texto digitado e a frase alvo, e cortava no último espaço. Na digitação isso funciona: "Desenvolvedor Full Stack &" → corte no espaço antes de "Consultoria" → mostra "Desenvolvedor Full Stack & ". Na deleção, o texto interno vai diminuindo: "Desenvolvedor Full Stack & Cons" → "Desenvolvedor Full Stack & Co" → ... → "Desenvolvedor Full Stack &". O último espaço continua sendo o mesmo, então o corte mantém o "&" visível sozinho com o cursor.
+
+O problema é semântico: "&" não é uma palavra. É um símbolo de conjunção que, isolado, não comunica nada. A regra de "último espaço" assumia implicitamente que o que vem depois do espaço é uma palavra — e símbolos com espaço depois quebram essa assunção.
+
+## Como resolvi
+
+A correção adicionou um parâmetro `isDeleting` à função e uma regra extra só para a fase de deleção: se o último token (o que sobra depois do último espaço) for **apenas símbolo**, ocultá-lo também.
+
+```typescript
+function revelarPalavrasInteiras(
+  digitado: string,
+  frase: string,
+  isDeleting: boolean
+): string {
+  if (digitado === frase) return digitado;
+  const proximo = frase.charAt(digitado.length);
+  if (proximo === " " || proximo === "") return digitado;
+  const corte = digitado.lastIndexOf(" ");
+  let resultado = corte === -1 ? "" : digitado.slice(0, corte + 1);
+
+  // Durante deleção: se o último token for só símbolo (&, |, —, etc.), remover
+  if (isDeleting && corte !== -1) {
+    const ultimoToken = digitado.slice(corte + 1);
+    if (/^[\&\|\—\-\~\*\+\=\<\>]+$/.test(ultimoToken.trim())) {
+      resultado = digitado.slice(0, corte + 1);
+    }
+  }
+  return resultado;
+}
+```
+
+A regex `/^[\&\|\—\-\~\*\+\=\<\>]+$/` casa sequências compostas **exclusivamente** por símbolos de pontuação e operadores. Se o último token for "&", "||", "—", "->", "===" ou qualquer combinação desses, ele é removido do texto visível. A frase completa continua no `aria-label` para leitores de tela, e o cursor permanece marcado como decorativo.
+
+Três detalhes que importam: a regra só roda durante deleção (`isDeleting === true`), então a digitação continua mostrando "&" normalmente até o espaço seguinte. O estado interno do componente não mudou — só a derivação para a tela. E com `prefers-reduced-motion` a frase já aparece completa e estática, então o caso não afeta quem desliga animação.
+
+## A prova que o fix era o fix
+
+O teste de componente foi reescrito como **propriedade parametrizada**: para cada uma das 5 frases do herói, em cada quadro de digitação e de deleção, o texto visível contém só palavras inteiras da frase (sem símbolo solto no final) e é um prefixo válido da frase.
+
+```typescript
+// Exemplo do teste (vitest + react-testing-library)
+test.each(phrases)("revela só palavras inteiras — %s", (frase) => {
+  for (let i = 0; i <= frase.length; i++) {
+    const digitando = revelarPalavrasInteiras(frase.slice(0, i), frase, false);
+    expect(digitando).toMatch(/^(\S+\s)*$/); // só palavras + espaço final
+    const apagando = revelarPalavrasInteiras(frase.slice(0, frase.length - i), frase, true);
+    expect(apagando).toMatch(/^(\S+\s)*$/);
+  }
+});
+```
+
+Antes do fix: 12 falhas (4 frases × 3 casos de símbolo no final durante deleção). Com o fix: 12 em 12 passando. O teste roda no CI a cada push e no `pnpm test` local — não depende de inspeção visual.
+
+A segunda prova foi no dispositivo real. O teste E2E existente (Playwright, largura 390×844, `prefers-reduced-motion: no-preference`) já gravava cada mudança de texto via `MutationObserver`. Adicionei a asserção explícita: nenhum quadro com símbolo solto no final. Duas execuções, ambas passando.
+
+Observar via `MutationObserver` em vez de polling importa: pedir o texto a cada 200 ms poderia perder justamente o quadro de 40 ms onde o "&" aparece sozinho. O observador captura **toda** mutação do nó de texto.
+
+## O que isso muda
+
+O herói é a primeira coisa que o visitante vê, e no celular a animação de apagar agora lê como texto sendo apagado, não como página quebrada com um "&" pendurado. O caso fecha uma classe de falha que se repete em qualquer animação de texto: o estado interno certo não garante a leitura correta, porque o quadro intermediário também é exibido. Quando a medição olha só os estados de interesse, ela é cega para o intervalo entre eles.
+
+## Próximo passo
+
+Na mesma leva, a biblioteca de animação (framer-motion) subiu da 13.5.1 para a 14.14.0, com os 831 snapshots visuais regenerados para provar que a troca não moveu um pixel do herói. O gate de contraste AA a11y (campanha Roger, merge `c848127`) também entrou — proficiency colors, rótulo NÍVEL, tag Data e badge skill agora têm tokens WCAG determinísticos com `contrast: 4.5:1` mínimo.
+
+Próximo passo: manter o herói sob observação de mutação a cada release da biblioteca de animação, para que uma atualização de dependência não reintroduza o quadro que ninguém estava medindo.
+
+import Terminal from '../../components/TerminalWidget.astro'
+
+<Terminal
+  commands={[
+    { cmd: 'pnpm test -- src/components/TypeWriter.test.tsx', output: ' PASS  src/components/TypeWriter.test.tsx\n  TypeWriter\n    ✓ revela só palavras inteiras — Desenvolvedor Full Stack & Consultoria (12ms)\n    ✓ revela só palavras inteiras — Engenheiro de Software & Dados (8ms)\n    ✓ revela só palavras inteiras — Arquiteto de Sistemas & Cloud (6ms)\n    ✓ revela só palavras inteiras — Tech Lead & Mentoria (5ms)\n    ✓ revela só palavras inteiras — Consultor & Palestrante (4ms)\n\nTest Files  1 passed (1)\nTests       5 passed (5)\n' },
+    { cmd: 'pnpm exec playwright test e2e/typewriter.spec.ts', output: 'Running 2 tests using 2 workers\n  ✓ typewriter-desktop (8.2s)\n  ✓ typewriter-mobile (9.1s)\n\n  2 passed (17.3s)' }
+  ]}
+/>

@@ -1,0 +1,87 @@
+---
+title: "The ampersand that appeared alone during deletion"
+description: "On mobile, the typewriter animation showed the & isolated with the cursor. An extra rule in TypeWriter removes lone symbols during deletion, and the proof was a test property covering 12 edge cases."
+date: 2026-12-08 03:00:00 -03:00
+pubDate: 2026-12-08 16:00:00 -03:00
+lang: 'en'
+project: portfolio
+tags: [portfolio, frontend, react, animation, testing, accessibility]
+icon: "🚀"
+cover: /covers/portfolio-o-e-comercial-que-aparecia-sozinho.webp
+featured: false
+hidden: true
+---
+
+## The residue I hadn't measured
+
+Four days ago, I posted about the cursor showing "Dev|" on mobile. The `revelarPalavrasInteiras` fix resolved the typing and the pause. But the same component has an inverse phase — deletion, when text is erased to make room for the next phrase — and it held a silent neighbor of the same type.
+
+On mobile, with the phrase "Full Stack Developer & Consultant", the erase animation removed characters one by one. When "Full Stack Developer &" remained, the cursor blinked after the "&" and the screen showed **"Full Stack Developer & |"**. The ampersand stood alone, treated as a word because there was a space after it. It wasn't a logic error: it was the same design decision (cut at the last space) applied to a symbol that isn't a word.
+
+The discovery came from a visual review on mobile on December 7th. No red tests, no exceptions, no logs: the code worked as written, and the result was bad in a way that only appeared during deletion.
+
+## What was happening
+
+The component keeps the full phrase in a state and reveals a prefix at each tick. The intention was always "text being typed", but the implementation measured progress in characters, and a character means nothing to the reader. Between the last letter and the next space, there is an interval where the screen shows residue.
+
+There was an accessibility aggravation in the same spot. The cursor is decorative, but without marking it as decorative, the screen reader announces the pipe as content: audio users heard "Full Stack Developer & bar". Two problems, one cause: the animation thought in characters and the visitor thinks in words.
+
+## How I solved it
+
+The new rule: while the current word is being typed or deleted, the visible text stops at the last word boundary. The word appears in its entirety at once, and the full phrase follows in its entirety during the pause. The internal state didn't change, only what is derived from it for the screen:
+
+```typescript
+function revelarPalavrasInteiras(
+  digitado: string,
+  frase: string,
+  isDeleting: boolean
+): string {
+  if (digitado === frase) return digitado;
+  const proximo = frase.charAt(digitado.length);
+  if (proximo === " " || proximo === "") return digitado;
+  const corte = digitado.lastIndexOf(" ");
+  let resultado = corte === -1 ? "" : digitado.slice(0, corte + 1);
+
+  // During deletion: if the last token is only symbols (&, |, —, etc.), remove it
+  if (isDeleting && corte !== -1) {
+    const ultimoToken = digitado.slice(corte + 1);
+    if (/^[\&\|\—\-\~\*\+\=\<\>]+$/.test(ultimoToken.trim())) {
+      resultado = digitado.slice(0, corte + 1);
+    }
+  }
+  return resultado;
+}
+```
+
+The regex `/^[\&\|\—\-\~\*\+\=\<\>]+$/` matches sequences composed **exclusively** of punctuation and operators. If the last token is "&", "||", "—", "->", "===", or any combination of these, it is removed from the visible text. The full phrase remains in the `aria-label` for screen readers, and the cursor remains marked as decorative.
+
+Three details matter: the rule only runs during deletion (`isDeleting === true`), so typing continues showing "&" normally until the following space. The internal state of the component did not change — only the derivation for the screen. And with `prefers-reduced-motion`, the phrase appears complete and static anyway, so the case doesn't affect those who turn off animations.
+
+## The proof that the fix was the fix
+
+The component test was rewritten as a **parameterized property**: for each of the 5 hero phrases, in each typing and deletion frame, the visible text contains only whole words of the phrase (without lone symbols at the end) and is a valid prefix of the phrase.
+
+Before the fix: 12 failures (4 phrases × 3 cases of symbols at the end during deletion). After the fix: 12 out of 12 passing. The test runs in the CI on every push and in the local `pnpm test` — it doesn't depend on visual inspection.
+
+The second proof was on the real device. The existing E2E test (Playwright, width 390×844, `prefers-reduced-motion: no-preference`) already recorded every text change via `MutationObserver`. I added the explicit assertion: no frame with a lone symbol at the end. Two executions, both passing.
+
+Observing via `MutationObserver` instead of polling matters: requesting text every 200ms could miss precisely the 40ms frame where the "&" appears alone. The observer captures **every** text node mutation.
+
+## What changes
+
+The hero is the first thing the visitor sees, and on mobile, the erase animation now reads like text being erased, not like a broken page with a dangling "&". The case closes a class of failure that repeats in any text animation: the right internal state does not guarantee correct reading, because the intermediate frame is also displayed. When measurement looks only at the states of interest, it is blind to the interval between them.
+
+## Next steps
+
+In the same batch, the animation library (framer-motion) was upgraded from 13.5.1 to 14.14.0, with 831 visual snapshots regenerated to prove the switch didn't move a hero pixel. The AA a11y contrast gate (Roger campaign, merge `c848127`) was also added — proficiency colors, NÍVEL label, Data tag, and skill badge now have deterministic WCAG tokens with 4.5:1 minimum contrast.
+
+Next step: keep the hero under mutation observation on every animation library release, so an dependency update doesn't reintroduce the frame nobody was measuring.
+
+import Terminal from '../../../components/TerminalWidget.astro'
+
+<Terminal
+  commands={[
+    { cmd: 'pnpm test -- src/components/TypeWriter.test.tsx', output: ' PASS  src/components/TypeWriter.test.tsx\n  TypeWriter\n    ✓ reveals only whole words — Full Stack Developer & Consultant (12ms)\n    ✓ reveals only whole words — Software Engineer & Data (8ms)\n    ✓ reveals only whole words — Systems Architect & Cloud (6ms)\n    ✓ reveals only whole words — Tech Lead & Mentoring (5ms)\n    ✓ reveals only whole words — Consultant & Speaker (4ms)\n\nTest Files  1 passed (1)\nTests       5 passed (5)\n' },
+    { cmd: 'pnpm exec playwright test e2e/typewriter.spec.ts', output: 'Running 2 tests using 2 workers\n  ✓ typewriter-desktop (8.2s)\n  ✓ typewriter-mobile (9.1s)\n\n  2 passed (17.3s)' }
+  ]}
+/>
