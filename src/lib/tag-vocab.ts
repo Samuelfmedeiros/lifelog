@@ -401,6 +401,16 @@ export const TAG_VOCAB: TagDef[] = [
   { slug: 'design-tokens' },
   { slug: 'requests' },
   { slug: 'lm-head' },
+  // --- curados 08/12/2026: gate check-tags E1 (posts capivara/urdume) ---
+  { slug: 'design', pt: 'Design' },
+  { slug: 'loop', pt: 'Loop' },
+  { slug: 'modularization', pt: 'Modularização' },
+  { slug: 'planejamento', pt: 'Planejamento' },
+  { slug: 'preflight', pt: 'Preflight' },
+  { slug: 'roger', pt: 'Roger' },
+  { slug: 'sdd', pt: 'SDD' },
+  { slug: 'spec', pt: 'Spec' },
+  { slug: 'urdume', pt: 'Urdume' },
 ];
 
 // Alias → slug canônico (PT→EN, plural/singular, variantes).
