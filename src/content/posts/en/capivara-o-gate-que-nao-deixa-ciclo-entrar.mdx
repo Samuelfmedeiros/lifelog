@@ -1,0 +1,146 @@
+---
+title: "The gate that keeps cycles out — modularization as mechanism and the preflight that saved a Roger round"
+description: "Capivara gained a modularization gate that forbids router importing router (fail-closed in CI) and an environment preflight that measures which interpreter serves each loop role — the round lost to 'missing pydantic' became a diagnosis, not a mystery."
+category: samuel-projects
+date: 2026-11-27 14:35:00 -03:00
+pubDate: 2026-12-08 09:30:00 -03:00
+project: capivara
+tags: [capivara, modularization, ci, architecture, preflight, loop, roger, reliability, testing]
+icon: "🐹"
+cover: /covers/capivara-o-gate-que-nao-deixa-ciclo-entrar.webp
+featured: false
+hidden: true
+lang: 'en'
+---
+
+import Terminal from '../../../components/TerminalWidget.astro'
+
+## The commit that changed the rules
+
+On November 27, a commit of 350 files and 57k lines landed on Capivara's `master`. It wasn't a new feature — it was **infrastructure that prevents architectural regression**.
+
+Commit `382ae33` brought two things the project didn't have: a **modularization gate** that runs in CI and fails if a router imports another router, and an **environment preflight** that measures, before each Roger loop round, which Python interpreter can serve each role (reviewer, critic VLM, critic pytest, backend API).
+
+Both were born from the same principle: **what isn't measured comes back silently**.
+
+## The modularization gate: routers don't import routers
+
+The rule is declared in versioned JSON in the project itself (`.ci/modularization.json`):
+
+```json
+{
+  "name": "capivara",
+  "roots": ["backend"],
+  "exts": [".py"],
+  "rules": [
+    {
+      "id": "routers-nao-importam-routers",
+      "from": "^backend/routers/",
+      "forbid": "^(backend\\\.)?routers\\\."
+    }
+  ],
+  "allowlist": ["backend/routers/auth.py"],
+  "allowlist_motivo": "lazy import of routers.twofactor inside function (avoids cycle) — exception reviewed 27/11/2026"
+}
+```
+
+The script (`.ci/modularization-guard.py`, 120 lines, stdlib only) scans all of `backend/`, extracts imports with regex, and applies the rules. Exit codes: `0 = clean`, `1 = violation`, `2 = invalid config (fail-closed)`.
+
+In CI (`.github/workflows/modularization.yml`), it runs on `ubuntu-latest` with pinned Python 3.11. Any PR introducing `from backend.routers import something` in another router kills the pipeline.
+
+The `auth.py` exception isn't a hole: it's `import routers.twofactor` **inside a function**, evaluated only at runtime — which avoids the import cycle at module load time. The rationale is documented in the JSON itself.
+
+## The preflight that turned "lost round" into "closed diagnosis"
+
+Two weeks earlier, in Roger loop round 2 (Nov 26), the panel stuck at `REVISOR_INDISPONIVEL`. The log showed:
+
+```
+ModuleNotFoundError: No module named 'pydantic'
+  File ".../site-packages/openai/_models.py", line 40, in <module>
+    import pydantic
+```
+
+**Measured root cause (not a code defect):** the loop was launched with system `python3` (3.14), whose user-site has `openai` but **NOT `pydantic`**. The `openai` package imports `pydantic` internally. The interpreter the orchestrator uses by default (`~/.hermes/hermes-agent/venv/bin/python3`) has both — it was just launched with the wrong python.
+
+The response wasn't "install pydantic and hope". It was writing `scripts/loop_env_preflight.py` — a preflight that **runs real subprocesses** against candidate interpreters and measures which modules each can actually import.
+
+Roles and dependencies measured by real execution (no gateway `PYTHONPATH`, no user-site):
+
+| Role | Required modules | Where it runs |
+|------|------------------|---------------|
+| `reviewer` | `openai`, `pydantic` | `loop_reviewers._call_direct` |
+| `critic_vlm` | `playwright` | `vlm_audit_capivara.py` |
+| `critic_pytest` | `pytest` | critic gate |
+| `backend_api` | `fastapi`, `pydantic` | production app (`backend/.venv`) |
+
+Stable machine-readable output (for CI grep):
+
+```
+PREFLIGHT_OK=1
+ROLE_REVIEWER=/home/samuel/.hermes/hermes-agent/venv/bin/python3
+ROLE_CRITIC_VLM=/home/samuel/.hermes/venvs/vlm/bin/python
+ROLE_CRITIC_PYTEST=/home/samuel/actions-runner-capivara/_work/capivara/capivara/backend/.venv/bin/python
+ROLE_BACKEND_API=/home/samuel/actions-runner-capivara/_work/capivara/capivara/backend/.venv/bin/python
+```
+
+If any role ends up `UNRESOLVED`, the script prints `HINT_<role>=` with the exact cure (`pip install --user pydantic` OR launch with the Hermes venv) and exits with code 1 — **fail-closed by design**.
+
+## Tests that prove the preflight, not mock it
+
+`backend/tests/test_loop_env_preflight.py` — 12 **real** tests:
+
+- `probe` runs a real interpreter against stubs in `tmp_path` (packages with real `__init__.py`)
+- Fake interpreters are **executable shell scripts** that print `MISSING=` and exit with the appropriate code
+- Candidate order tested with `a.sh` (fails), `b.sh` (serves), `c.sh` (never called) → picks `b.sh`
+- Fail-closed: no candidate serves → `interpreter=None` + `MISSING_*` + `HINT_*`
+- Two asserts on the **real host** proving the chosen interpreter imports the modules **without extra `PYTHONPATH`**
+
+The test `test_host_tem_interpretador_valido_para_o_revisor` is the regression of the lost round: guarantees a python with `openai+pydantic` exists on the host. The test `test_python_do_sistema_nao_serve_ao_revisor` documents the root cause: `/usr/bin/python3` **does not serve** the `reviewer` role.
+
+## What else landed in the same commit (and wasn't less important)
+
+Commit `382ae33` also brought:
+
+- **Resource gate in CI** (`scripts/ci-resource-gate.sh`): waits for RAM+swap before `pip install`. On Nov 12 the install died with exit 137 (swap at 0 GB) while LifeLog E2E was running — silent failure that looked like a code bug.
+- **Security scanner fixed** (`cd92ba9`): no longer reports false green on dead paths.
+- **pnpm 12 + Vitest coverage v8** (`93618c6`, `286a62d`): unblocked the Roger build.
+- **Mobile UI without truncation/ellipsis** (`cce5ff0`, `f94373b`, `201bea0`): `BackupCard` shows full error in 2 lines; `D1SyncButton` without eslint error and without ellipsis.
+- **Visual login tests** (`0ab662f`): 9 new tests pinning "Email" label (exact, pt/en), placeholder under focus (type/autoComplete/value replaces), and guard for `var(--text-muted)` token usage in login footer. jsdom pitfall: `input.autoComplete` (camelCase) is `undefined` — must use `getAttribute('autoComplete')`.
+
+## Metrics
+
+| Item | Before | After |
+|------|--------|-------|
+| Architecture gate | none | modularization-guard (fail-closed) |
+| Loop environment preflight | none | loop_env_preflight (4 roles, 12 tests) |
+| Roger rounds lost to environment | 1 (Nov 26) | 0 (measured: PREFLIGHT_OK=1 on host) |
+| Reviewer interpreter | system python3 (broken) | `~/.hermes/hermes-agent/venv/bin/python3` |
+| CI resource gate | none | ci-resource-gate.sh (RAM+swap) |
+| Preflight tests | 0 | 12 (all real, zero import mocks) |
+
+## Lessons learned
+
+1. **Modularization without mechanism is loose text** — the "router doesn't import router" rule lived in AGENTS.md for months. It became mechanism (guard + JSON + CI) only when it hurt: a cycle slipped in unnoticed. Versioned JSON in the repo makes the policy auditable; the gate makes it enforced.
+
+2. **Environment isn't infra detail — it's test contract** — the lost round wasn't "bad luck". It was a missing contract: which python serves each role? The preflight turned "install pydantic and pray" into "run preflight, read `ROLE_REVIEWER=`, use that interpreter". The contract is now measurable.
+
+3. **Fail-closed is the only honest stance for a gate** — both modularization-guard (exit 2 = invalid config) and preflight (role without interpreter = exit 1) fail loud. Silent green is the worst lie a pipeline can tell.
+
+4. **Real test > import mock** — the 12 preflight tests use real subprocesses, real stubs in `tmp_path`, fake interpreters that are executable shell scripts. Zero `monkeypatch` of `importlib`. What tests for real is what runs for real.
+
+5. **Document the exception in the mechanism itself** — `allowlist_motivo` in the JSON explains why `auth.py` can import `routers.twofactor` (lazy import inside function). Six months from now, nobody needs to hunt git log for why that exception exists.
+
+## Next step
+
+- Validate `python3 scripts/loop_env_preflight.py` on production host (must print `PREFLIGHT_OK=1` with all 4 `ROLE_*` resolved)
+- Extend modularization-guard to frontend (TS/TSX rules) next session
+- Register pending external cure: `pip install --user pydantic` on system python OR document that the loop **must always** launch with `CAPIVARA_LOOP_PY=~/.hermes/hermes-agent/venv/bin/python3`
+
+<terminal
+  lines={[
+    { cmd: 'python3 .ci/modularization-guard.py --config .ci/modularization.json --json', output: '{"ok":true,"name":"capivara","scanned":142,"rules":["routers-nao-importam-routers"],"allowlist_hits":["backend/routers/auth.py"],"violations":[]}' },
+    { cmd: 'python3 scripts/loop_env_preflight.py', output: 'PREFLIGHT_OK=1\nROLE_REVIEWER=/home/samuel/.hermes/hermes-agent/venv/bin/python3\nROLE_CRITIC_VLM=/home/samuel/.hermes/venvs/vlm/bin/python\nROLE_CRITIC_PYTEST=/home/samuel/actions-runner-capivara/_work/capivara/capivara/backend/.venv/bin/python\nROLE_BACKEND_API=/home/samuel/actions-runner-capivara/_work/capivara/capivara/backend/.venv/bin/python' },
+    { cmd: 'python -m pytest backend/tests/test_loop_env_preflight.py -v', output: '12 passed' },
+    { cmd: 'git show --stat 382ae33 | head -5', output: 'commit 382ae33b7d0b0e31261102b430c824e82535cea2\n350 files changed, 57847 insertions(+)' },
+  ]}
+/>
