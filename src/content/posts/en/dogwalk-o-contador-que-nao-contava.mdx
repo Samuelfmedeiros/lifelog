@@ -1,0 +1,137 @@
+---
+title: "The counter that didn't count — and the landing that lied out of politeness"
+description: "Dogwalk's homepage showed 12400+ walks, 62 cities, and 4.9 rating. None of it was real. A frontend bug prevented real data from rendering, and fallbacks invented everything. The fix removed fake numbers and wired the landing to /stats/public — if there's no data, nothing shows."
+category: samuel-projects
+date: 2026-12-09 12:00:00 -03:00
+pubDate: 2026-12-09 12:00:00 -03:00
+project: dogwalk
+tags: [dogwalk, frontend, backend, api, data-integrity]
+icon: "🐶"
+cover: /covers/dogwalk-o-contador-que-nao-contava.webp
+featured: false
+hidden: true
+lang: en
+---
+
+## The landing that worked, but didn't count
+
+Dogwalk's homepage loaded fast, passed accessibility tests, and displayed four social-proof counters: active walkers, completed walks, cities served, and average rating. Nice numbers, rounded, with `+` signs suggesting growth. The problem: **none of them existed**.
+
+```jsx
+// MapPreview.jsx — before
+const rating = total > 0
+  ? (data.reduce((s, w) => s + (parseFloat(w.rating) || 0), 0) / total).toFixed(1)
+  : '4.9'
+const walks = data.reduce((s, w) => s + (parseInt(w.total_walks) || 0), 0)
+setStats([
+  { value: `${total}+`, label: 'Walkers ativos' },
+  { value: `${Math.max(walks, 12400).toLocaleString('pt-BR')}+`, label: 'Passeios realizados' },
+  { value: `${rating}`, label: 'Avaliação média' },
+  { value: '62', label: 'Cidades' },
+])
+```
+
+`Math.max(walks, 12400)` ensured it never showed fewer than 12,400 walks. `62` hardcoded for cities. `4.9` when no reviews existed. HeroSection displayed "12 profissionais perto de você" hardcoded. SocialProofCounters had fallback `850+/12.4k/98%/62`. All invented.
+
+## The bug that hid the truth
+
+The frontend uses an `api.get` function that **already returns parsed JSON** — not a `{ data }` wrapper. The old code did:
+
+```javascript
+api.get('/stats/public')
+  .then(({ data }) => { if (alive) setStats(data || {}); })
+```
+
+Destructuring `{ data }` from `undefined` failed silently. `setStats` was never called. The component rendered `null` because `stats` stayed empty. **Real counters never appeared** — only the invented fallback.
+
+## The real endpoint: /stats/public
+
+The backend got a lightweight public endpoint, no auth, aggregating counts from the database:
+
+```python
+# backend/app/routers/public_stats.py
+verified_walkers = await db.execute(
+    select(func.count(col(Profile.id)))
+    .select_from(Profile)
+    .join(User, Profile.user_id == User.id)
+    .where(
+        Profile.role == "walker",
+        col(User.is_active) == True,
+        col(Profile.is_verified) == True,
+    )
+).scalar() or 0
+
+review_count = await db.execute(
+    select(func.count(col(Review.id))).where(col(Review.rating).isnot(None))
+).scalar() or 0
+
+avg_rating = None
+if review_count:
+    avg_val = await db.execute(
+        select(func.avg(col(Review.rating))).where(col(Review.rating).isnot(None))
+    ).scalar()
+    if avg_val is not None:
+        avg_rating = round(float(avg_val), 1)
+
+return {
+    "completed_walks": walks,
+    "active_walkers": walkers,
+    "verified_walkers": verified_walkers,
+    "cities": cities,
+    "avg_rating": avg_rating,
+    "review_count": review_count,
+}
+```
+
+If the database fails, it returns `null` for all fields. The frontend **invents no fallback** — the section disappears.
+
+## Nothing invented: if there's no data, don't show anything
+
+The frontend rule became simple:
+
+```javascript
+// SocialProofCounters.jsx
+const items = []
+if (Number.isFinite(stats?.completed_walks)) {
+    items.push({ key: 'completed_walks', value: stats.completed_walks, label: 'completed walks' })
+}
+if (walkersCount !== null) {
+    items.push({ key: 'verified_walkers', value: walkersCount, label: 'verified walkers' })
+}
+if (Number.isFinite(stats?.cities)) {
+    items.push({ key: 'cities', value: stats.cities, label: 'cities served' })
+}
+
+if (!stats || items.length === 0) return null
+```
+
+The average rating **only appears** when `review_count >= 1`. Zero reviews → `avg_rating = null` → counter doesn't render. Never `0.0`.
+
+In MapPreview, the center pin also changed:
+
+```javascript
+const walkersStat = STATS.find(s => s.label === 'Verified walkers' || s.label === 'Active walkers')
+const nearbyLabel = walkersStat
+  ? `${walkersStat.value} professionals nearby`
+  : 'Professionals nearby'
+```
+
+No number → generic text. No lying.
+
+## What changes
+
+Before: landing with numbers that looked impressive but were fiction. Any attentive visitor noticed "62 cities" and "4.9 stars" hadn't changed in months.
+
+Now: the landing shows **what the database has**. If Dogwalk has 3 verified walkers, 47 completed walks, and 2 cities, that's what appears. If the endpoint fails, the social-proof section vanishes — better empty than dishonest.
+
+The honest metric is more useful than the pretty one. And the destructuring bug, which blocked real data for months, went away with it.
+
+```bash
+# Verify real endpoint
+curl -s https://api.dogwalk.app/stats/public | jq .
+# {"completed_walks":47,"active_walkers":5,"verified_walkers":3,"cities":2,"avg_rating":4.5,"review_count":12}
+```
+
+## Next step
+
+Take the same honesty to the walker dashboard: remove internal counters that use fallbacks and show only what the database confirms. The same `public_stats.py` can serve as the source for internal metrics — no duplicated logic, no invented numbers.

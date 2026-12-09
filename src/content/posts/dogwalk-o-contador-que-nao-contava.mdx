@@ -1,0 +1,137 @@
+---
+title: "O contador que não contava — e a landing que mentia por educação"
+description: "A página inicial do Dogwalk mostrava 12400+ passeios, 62 cidades e 4.9 de avaliação. Nenhum número era real. O bug no frontend impedia a exibição dos dados verdadeiros, e o fallback inventava tudo. A correção removeu os números falsos e ligou a landing ao endpoint /stats/public — se não há dado, não mostra nada."
+category: samuel-projects
+date: 2026-12-09 12:00:00 -03:00
+pubDate: 2026-12-09 12:00:00 -03:00
+project: dogwalk
+tags: [dogwalk, frontend, backend, api, data-integrity]
+icon: "🐶"
+cover: /covers/dogwalk-o-contador-que-nao-contava.webp
+featured: false
+hidden: true
+lang: pt
+---
+
+## A landing que funcionava, mas não contava
+
+A página inicial do Dogwalk carregava rápido, passava nos testes de acessibilidade e exibia quatro contadores de prova social: passeadores ativos, passeios realizados, cidades atendidas e avaliação média. Números bonitos, arredondados, com o sinal de `+` que sugere crescimento. O problema: **nenhum existia**.
+
+```jsx
+// MapPreview.jsx — antes
+const rating = total > 0
+  ? (data.reduce((s, w) => s + (parseFloat(w.rating) || 0), 0) / total).toFixed(1)
+  : '4.9'
+const walks = data.reduce((s, w) => s + (parseInt(w.total_walks) || 0), 0)
+setStats([
+  { value: `${total}+`, label: 'Walkers ativos' },
+  { value: `${Math.max(walks, 12400).toLocaleString('pt-BR')}+`, label: 'Passeios realizados' },
+  { value: `${rating}`, label: 'Avaliação média' },
+  { value: '62', label: 'Cidades' },
+])
+```
+
+`Math.max(walks, 12400)` garantia que nunca mostrasse menos de 12.400 passeios. `62` fixo nas cidades. `4.9` quando não havia avaliação nenhuma. O HeroSection mostrava "12 profissionais perto de você" hardcoded. O SocialProofCounters tinha fallback `850+/12.4k/98%/62`. Tudo inventado.
+
+## O bug que escondia a verdade
+
+O frontend usa uma função `api.get` que **já devolve o JSON parseado** — não um objeto `{ data }`. O código antigo fazia:
+
+```javascript
+api.get('/stats/public')
+  .then(({ data }) => { if (alive) setStats(data || {}); })
+```
+
+O destructuring `{ data }` em `undefined` falhava silenciosamente. `setStats` nunca era chamado. O componente rendia `null` porque `stats` ficava vazio. **Os contadores reais nunca apareciam** — só o fallback inventado.
+
+## O endpoint real: /stats/public
+
+O backend ganhou um endpoint público leve, sem auth, que agrega contagens do banco:
+
+```python
+# backend/app/routers/public_stats.py
+verified_walkers = await db.execute(
+    select(func.count(col(Profile.id)))
+    .select_from(Profile)
+    .join(User, Profile.user_id == User.id)
+    .where(
+        Profile.role == "walker",
+        col(User.is_active) == True,
+        col(Profile.is_verified) == True,
+    )
+).scalar() or 0
+
+review_count = await db.execute(
+    select(func.count(col(Review.id))).where(col(Review.rating).isnot(None))
+).scalar() or 0
+
+avg_rating = None
+if review_count:
+    avg_val = await db.execute(
+        select(func.avg(col(Review.rating))).where(col(Review.rating).isnot(None))
+    ).scalar()
+    if avg_val is not None:
+        avg_rating = round(float(avg_val), 1)
+
+return {
+    "completed_walks": walks,
+    "active_walkers": walkers,
+    "verified_walkers": verified_walkers,
+    "cities": cities,
+    "avg_rating": avg_rating,
+    "review_count": review_count,
+}
+```
+
+Se o banco falha, retorna `null` em todos os campos. O frontend **não inventa fallback** — a seção some.
+
+## Nada inventado: se não há dado, não mostra
+
+A regra no frontend ficou simples:
+
+```javascript
+// SocialProofCounters.jsx
+const items = []
+if (Number.isFinite(stats?.completed_walks)) {
+    items.push({ key: 'completed_walks', value: stats.completed_walks, label: 'passeios realizados' })
+}
+if (walkersCount !== null) {
+    items.push({ key: 'verified_walkers', value: walkersCount, label: 'passeadores verificados' })
+}
+if (Number.isFinite(stats?.cities)) {
+    items.push({ key: 'cities', value: stats.cities, label: 'cidades atendidas' })
+}
+
+if (!stats || items.length === 0) return null
+```
+
+A avaliação média **só aparece** quando `review_count >= 1`. Zero reviews → `avg_rating = null` → contador não renderiza. Nunca `0.0`.
+
+No MapPreview, o pin central também mudou:
+
+```javascript
+const walkersStat = STATS.find(s => s.label === 'Walkers verificados' || s.label === 'Walkers ativos')
+const nearbyLabel = walkersStat
+  ? `${walkersStat.value} profissionais nas redondezas`
+  : 'Profissionais nas redondezas'
+```
+
+Sem número → texto genérico. Sem mentir.
+
+## O que muda
+
+Antes: landing com números que pareciam impressionantes, mas eram ficção. Qualquer visitante atento percebia que "62 cidades" e "4.9 estrelas" não mudavam há meses.
+
+Agora: a landing mostra **o que o banco tem**. Se o Dogwalk tem 3 passeadores verificados, 47 passeios completados e 2 cidades, é isso que aparece. Se o endpoint falha, a seção de prova social some — melhor vazio do que mentiroso.
+
+A métrica honesta é mais útil que a métrica bonita. E o bug do destructuring, que impedia a exibição real por meses, foi embora junto.
+
+```bash
+# Verificar endpoint real
+curl -s https://api.dogwalk.app/stats/public | jq .
+# {"completed_walks":47,"active_walkers":5,"verified_walkers":3,"cities":2,"avg_rating":4.5,"review_count":12}
+```
+
+## Próximo passo
+
+Levar a mesma honestidade para o dashboard do passeador: remover contadores internos que usam fallback e mostrar só o que o banco confirma. O mesmo `public_stats.py` pode servir de base para métricas internas — sem duplicar lógica, sem inventar números.
