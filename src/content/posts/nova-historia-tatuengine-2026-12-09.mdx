@@ -1,0 +1,80 @@
+---
+title: "O alinhamento que calou o ECTXv1"
+description: "Um bug silencioso de 4 bytes entre C++ e Python que só o teste cross-language expôs. A lição: estruturas que parecem iguais não são, e o teste que ninguém rodava era o único que via."
+category: samuel-projects
+date: 2026-12-04 14:00:00 -03:00
+pubDate: 2026-12-09 08:00:00 -03:00
+project: tatuengine
+tags: [tatuengine, cpp, python, bug, cross-language, alignment, testing, ci, self-hosted, runner, experts, gate]
+cover: /covers/nova-historia-tatuengine-2026-12-09.webp
+featured: false
+hidden: true
+lang: 'pt'
+---
+
+import Terminal from '../../components/TerminalWidget.astro'
+
+## O teste que ninguém rodava
+
+Durante meses o gate dos especialistas do TatuEngine ficou verde no CI local, mas nunca rodou no GitHub Actions. A razão era infraestrutura, não código: o runner auto-hospedado `cachyos-TatuEngine` estava offline porque o binário antigo (versão 2.319.1) foi rejeitado pela política de versão mínima do GitHub. O job `experts-gate` simplesmente não executava — e ninguém percebia porque o CI local passava.
+
+Quando o runner foi atualizado para 2.338.2 e o gate finalmente rodou de verdade, ele expôs algo que nenhum teste unitário tinha visto: **um bug real de alinhamento de memória entre C++ e Python no módulo ECTXv1**.
+
+## O que aconteceu — fatos e commits
+
+O commit `235eafd` registra o momento: *smoke C++ cross-language achou e cura bug real*. O teste `tatu_test_ectx_xlang` (26/26 testes) foi escrito para validar a integração entre o writer Python (`inject_knowledge.write_binary_context`) e o reader C++ (`ExternalContext::load`). Esse teste nunca tinha rodado porque dependia do critério 4 da Fase 2, que só entrou no gate depois da reauditoria.
+
+O bug era sutil e perigoso: **`sizeof(KnowledgeEntry)` é 40 bytes no C++** (a struct contém um `double`, que exige alinhamento de 8 bytes), mas o writer Python empacotava **36 bytes**. O motor C++ lia o campo `frequency` da entrada seguinte como se fosse `url_len`, e `ExternalContext::load()` falhava silenciosamente — o arquivo era gerado, parecia válido, mas não carregava.
+
+```python
+# No writer Python (scripts/inject_knowledge.py)
+# ANTES: struct.pack('<IdI', url_len, frequency, flags) = 4 + 8 + 4 = 16 bytes por entrada
+# Mas o alinhamento do double não era respeitado no empacotamento sequencial
+
+# DEPOIS: 4 bytes de padding (_tail) por entrada
+struct.pack('<IdI4x', url_len, frequency, flags)  # 4 + 8 + 4 + 4 = 20 bytes alinhados
+```
+
+A correção foi adicionar `_tail` de 4 bytes por entrada no writer Python, e atualizar o teste `test_exporta_ectxv1_...` de stride 36 para 40 — provado nas duas direções: com o writer antigo reprova, com a cura passa. Antes era **falso-verde**: o teste passava porque comparava Python com Python, nunca C++ com Python.
+
+## Como foi resolvido
+
+A raiz do problema não era o bug em si — era a **ausência do teste cross-language no gate**. O pipeline de CI tinha testes Python (51/51 sandbox, 100+ experts) e testes C++ (~400 suites), mas nenhum que cruzasse a fronteira entre as duas linguagens validando a serialização binária real.
+
+A solução veio em duas frentes:
+
+1. **Teste cross-language obrigatório**: `tatu_test_ectx_xlang` entrou no gate dos especialistas. Ele escreve com o writer Python, lê com o reader C++, e valida que o roundtrip preserva todos os campos. Qualquer divergência de alinhamento, endianness ou padding derruba o build.
+
+2. **Runner auto-hospedado saudável**: o runner foi recriado fora da árvore (`/tmp/opencode/runner-new`), com trava de memória (derruba se `MemAvailable` < 1,5 GB) e desligado ao terminar. Nada armado para disparar sozinho. O gate agora roda no runner real: **91 passed in 0.45s** (run 47341147686).
+
+Dois bugs reais que só o runner expôs, ambos corrigidos no mesmo ciclo:
+- `experts-lint` quebrava antes do ruff com `externally-managed-environment` (PEP 668, CachyOS) por usar `pip install --user` — cura: venv dedicado, mesmo padrão do `experts-gate`
+- Ruff 0.17.6 do runner marcou **16 achados** que o ruff local 0.15.22 não via — corrigidos I001, C408, RUF007, TRY004
+
+## O que isso muda e por que importa
+
+A lição é transferível para qualquer sistema que serializa dados entre linguagens: **testes unitários por linguagem não pegam bugs de fronteira**. O Python testava o writer, o C++ testava o reader, e ambos passavam. Só o teste que **escreve em uma e lê na outra** expôs o desalinhamento de 4 bytes que corrompia dados silenciosamente.
+
+No ecossistema, isso vale para:
+- Arachne → Yurumi (embeddings, JSON, protocolos MCP)
+- Hermes → TatuEngine (MCP tools, binários `.brain`)
+- Qualquer integração onde um lado produz e outro consome binário
+
+A regra prática: **todo formato binário compartilhado precisa de teste cross-language no gate**. Não é opcional — é a única forma de pegar `sizeof` vs `struct.pack`, alinhamento de `double`, endianness, padding implícito.
+
+## Próximo passo
+
+O gate dos especialistas está rodando no CI real e verde. A Fase 2 (DocumentExpert + ImageExpert) passou na reauditoria independente (NOTA=95, PASSOU). O próximo marco é integrar os especialistas ao core do agente autopoiético — mas só depois do gate de integração, que já está escrito no `docs/EXPERTS-FASE2-FINISH-LINE.md` e exige o mesmo padrão: teste cross-language, runner real, zero falsos-verdes.
+
+O ECTXv1 agora carrega e exporta corretamente. O runner está saudável. O gate executa. A lição fica: **se o teste cross-language não existe, o bug de alinhamento não existe — até existir**.
+
+```bash
+# Rodar o gate dos especialistas localmente
+cd ~/projetos/projetos/TatuEngine
+python3 -m pytest tests/python/test_experts_fase2.py -v
+# 23 passed
+
+# Teste cross-language (requer build C++)
+ctest --test-dir build -R EctxXlang
+# 26/26 passed
+```
