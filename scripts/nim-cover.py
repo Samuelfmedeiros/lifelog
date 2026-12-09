@@ -4,7 +4,7 @@
 Uso: python3 nim-cover.py <slug>
 Gera 1024x1024, compoe 21:9 com o _compose_21x9 do proprio repo e grava webp.
 """
-import base64, json, os, re, subprocess, sys, urllib.request
+import base64, json, os, re, subprocess, sys, urllib.parse, urllib.request
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(REPO, "scripts"))
@@ -44,13 +44,18 @@ def main():
         return 2
     payload = json.dumps({"prompt": prompt, "mode": "base", "width": 1024, "height": 1024,
                           "steps": 30}).encode()
+    url = "https://ai.api.nvidia.com/v1/genai/black-forest-labs/flux.1-dev"
+    # B310: allowlist explicita de esquema antes do urlopen (o gate do CI roda
+    # bandit --severity-level medium; `# nosec` nao cobriu este finding).
+    if urllib.parse.urlparse(url).scheme not in ("https", "http"):
+        print("ERRO: esquema nao permitido:", url)
+        return 2
     req = urllib.request.Request(
-        "https://ai.api.nvidia.com/v1/genai/black-forest-labs/flux.1-dev",
+        url,
         data=payload,
         headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json",
                  "Accept": "application/json"})
     try:
-        # nosec B310
         with urllib.request.urlopen(req, timeout=900) as r:
             body = json.loads(r.read().decode())
     except Exception as e:
