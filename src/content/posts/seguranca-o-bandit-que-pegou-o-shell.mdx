@@ -25,7 +25,7 @@ os.system(f"cd {REPO} && python3 -c \"import sys; sys.path.insert(0,'scripts'); 
           f"m=u.module_from_spec(s); s.loader.exec_module(m); m._compose_21x9('{out}')\"")
 ```
 
-O `REPO` era hardcoded (`/home/samuel/projetos/projetos/lifelog`). O slug vinha de `sys.argv[1]` sem validação. Um ator que controlasse o argumento podia injetar `; rm -rf /` ou qualquer payload. O bandit não especula — ele vê `os.system` com interpolação de variável e marca HIGH.
+O `REPO` era hardcoded (`~/projetos/projetos/lifelog`). O slug vinha de `sys.argv[1]` sem validação. Um ator que controlasse o argumento podia injetar `; rm -rf /` ou qualquer payload. O bandit não especula — ele vê `os.system` com interpolação de variável e marca HIGH.
 
 ## O que o relatório mostrou
 
@@ -99,7 +99,7 @@ Zero achados HIGH. O gate passa.
 
 Primeiro: **o atalho de `os.system` nunca foi atalho**. Escrever a string formatada parecia mais rápido, mas o custo de revisar cada interpolação é maior que escrever a lista de argumentos direta. `subprocess.run(["cmd", "arg1", "arg2"], cwd=path)` é mais curto, mais legível e imune a injeção.
 
-Segundo: **caminho absoluto hardcoded é dívida técnica**. O `REPO = "/home/samuel/projetos/projetos/lifelog"` funcionava no host do dono, mas quebrava em qualquer outro ambiente (CI, worktree, outro desenvolvedor). Derivar de `__file__` resolve isso de graça.
+Segundo: **caminho absoluto hardcoded é dívida técnica**. O `REPO = "~/projetos/projetos/lifelog"` funcionava no host do dono, mas quebrava em qualquer outro ambiente (CI, worktree, outro desenvolvedor). Derivar de `__file__` resolve isso de graça.
 
 Terceiro: **o bandit lê o que o code review deixa passar**. Dois pontos de `os.system` em 70 linhas de script. Quem revisou viu a lógica de negócio (gera capa, compõe 21:9) e não a superfície de ataque. O scanner não tem esse viés.
 

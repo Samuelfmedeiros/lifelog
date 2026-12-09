@@ -25,7 +25,7 @@ os.system(f"cd {REPO} && python3 -c \"import sys; sys.path.insert(0,'scripts'); 
           f"m=u.module_from_spec(s); s.loader.exec_module(m); m._compose_21x9('{out}')\"")
 ```
 
-`REPO` was hardcoded (`/home/samuel/projetos/projetos/lifelog`). The slug came from `sys.argv[1]` without validation. An actor controlling the argument could inject `; rm -rf /` or any payload. Bandit doesn't speculate — it sees `os.system` with string interpolation and flags HIGH.
+`REPO` was hardcoded (`~/projetos/projetos/lifelog`). The slug came from `sys.argv[1]` without validation. An actor controlling the argument could inject `; rm -rf /` or any payload. Bandit doesn't speculate — it sees `os.system` with string interpolation and flags HIGH.
 
 ## What the report showed
 
@@ -99,7 +99,7 @@ Zero HIGH findings. The gate passes.
 
 First: **the `os.system` shortcut was never a shortcut**. Writing the formatted string seemed faster, but the cost of reviewing every interpolation exceeds writing the argument list directly. `subprocess.run(["cmd", "arg1", "arg2"], cwd=path)` is shorter, more readable, and injection-proof.
 
-Second: **hardcoded absolute paths are technical debt**. `REPO = "/home/samuel/projetos/projetos/lifelog"` worked on the owner's host but broke in any other environment (CI, worktree, another developer). Deriving from `__file__` fixes this for free.
+Second: **hardcoded absolute paths are technical debt**. `REPO = "~/projetos/projetos/lifelog"` worked on the owner's host but broke in any other environment (CI, worktree, another developer). Deriving from `__file__` fixes this for free.
 
 Third: **bandit catches what code review misses**. Two `os.system` calls in 70 lines of script. The reviewer saw the business logic (generate cover, compose 21:9) and missed the attack surface. The scanner has no such bias.
 
