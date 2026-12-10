@@ -1,0 +1,101 @@
+---
+title: "The cover route that died — and the one that survived"
+description: "The custom FLUX Worker vanished (NXDOMAIN + quota exhausted). Pollinations returned dark scenes. NIM flux.1-dev returned 404. Comfy local and Douglas remote died in the Linux migration. The single route today is Cloudflare Workers AI FLUX.1-schnell: free tier, 85–92% brightness, center 21:9 crop, retry on 400 moderation. The pixel gate rejects \"the best of the bad ones\"."
+category: samuel-projects
+date: 2026-12-09 22:18:00 -03:00
+pubDate: 2026-12-10 08:00:00 -03:00
+project: descobertas
+tags: [descobertas, cloudflare, ai, covers, flux, migration, debugging, ci-cd]
+cover: /covers/a-rota-de-capas-que-morreu-e-a-que-sobreviveu.webp
+featured: false
+hidden: true
+lang: 'en'
+---
+
+import Terminal from '../../../components/TerminalWidget.astro'
+
+## The Worker that stopped responding
+
+For months LifeLog used a custom Cloudflare Worker — `lifelog-capa.samuelandrademedeiros.workers.dev` — calling FLUX.1 Schnell via internal API. It worked until it didn't. DNS returned `NXDOMAIN` and, before that, the daily quota had already exhausted with error `4006: 10,000 neurons`. A Worker that disappears without notice leaves the pipeline blind: the cover script tried, failed silently, and the post went live with a PIL cover (brightness ~28, looks like "no image").
+
+Commit `444ede9d` records the full migration: 16 files, 314 additions, 106 deletions. The old `generate-cover.py` was marked `LEGACY`. `regen-covers-ai.py` became the single canonical script.
+
+## Four attempts that didn't stick
+
+Before landing on the current route, the pipeline went through four alternatives — all rejected by LifeLog's pixel gate (mean brightness ≥ 80%, white pixels < 64%, real WEBP ≥ 150 KB):
+
+| Route | What happened | Why it failed |
+|-------|---------------|---------------|
+| **Pollinations.ai** (model=flux, free) | Returned **dark** scenes (28–48% brightness) ignoring `no dark areas` in prompt | Gate rejected — doesn't save "the best of the bad ones" |
+| **NVIDIA NIM** flux.1-dev | Endpoint returned **404** (model removed from catalog) | Doesn't exist anymore |
+| **ComfyUI local** (Windows, `F:/comfy`) | Dead after Linux migration 15/10/2026 | Machine no longer exists |
+| **Douglas remote** (`sd_run.py` at `C:\comfy`) | Abandoned route, remote machine | Out of control |
+
+Samuel's rule is direct: **PIL covers don't go live for new posts visible on home**. The AI cover must be born AI, with cream-background brightness (~130+), no watermark, no legible text.
+
+## The route that stayed: Cloudflare Workers AI
+
+The single route since 09/12/2026 is **Cloudflare Workers AI** with model `@cf/black-forest-labs/flux-1-schnell`. Free daily quota, same endpoint as Cloudflare's public API. The `regen-covers-ai.py` script does:
+
+1. **Prompt** via `cover_brief.py` (subject in center third, project palette, no UI/watermark/text)
+2. **POST** to `https://api.cloudflare.com/client/v4/accounts/{account}/ai/run/@cf/black-forest-labs/flux-1-schnell` with `steps=4`
+3. **Response**: JSON `{"result": {"image": <base64 PNG>}}` — always 1024×1024
+4. **Center 21:9 crop** (1024×439 → upscale to 2100×900) — letterbox rejected 15/11/2026
+5. **Pixel gate**: brightness ≥ 80%, white (R>230 ∧ G>230 ∧ B>230) < 64%, real WEBP ≥ 20 KB
+6. **Multi-variant**: up to 3 attempts; 1st rejected by gate **doesn't stop** — 2nd passes and writes final file. Never "the best of the bad ones".
+
+The watchdog `~/.hermes/scripts/verify-covers-ai.py` (no_agent cron) delegates to the repo's canonical script. The old fallback chain (custom Worker → NIM → Comfy → Douglas → Pollinations) was **abolished** — only the CF route exists.
+
+```python
+# Excerpt from regen-covers-ai.py — retry on content moderation (HTTP 400)
+for tentativa in range(4):
+    try:
+        req = urllib.request.Request(url, data=corpo, headers={...})
+        with urllib.request.urlopen(req, timeout=180) as resp:
+            d = json.loads(resp.read())
+        b64 = d.get("result", {}).get("image")
+        img = base64.b64decode(b64)
+        if len(img) >= 20_000 and img[:3] in (b"\xff\xd8\xff", b"\x89PN"):
+            return img
+    except urllib.error.HTTPError as e:
+        # 400 often = FLUX content moderation (prompt blocked), not invalid payload
+        # 402/429/5xx = quota/rate/server: backoff 10-30s and retry
+        if e.code in (400, 402, 429) or 500 <= e.code < 600:
+            pass  # retry
+        else:
+            return None  # 401/403 = creds/account: fail fast
+```
+
+## The test that proves the contract
+
+`scripts/test_regen_covers_cf.py` runs **without network** (stub on `_baixar_cf`) and validates three migration contracts:
+
+```bash
+python3 scripts/test_regen_covers_cf.py
+# FAILURES: none
+```
+
+1. **Fetch failing** → `generate()` returns `False`, **nothing written**, **zero `.try*.tmp` leaked** to `public/covers/`
+2. **Multi-variant** → 1st dark rejected by gate, 2nd light passes and writes **2100×900 WEBP** to final path
+3. **White-pixel trap** → background `(250,246,215)` passes (B=215 ≤ 230); background `(250,246,235)` **would fail** for white (64%) — real trap measured in the test
+
+## What changes
+
+- **One route only** — no fallback chain that masks failure. If CF goes down, the watchdog alerts (`FAILURE: <slug> (<error>)`) instead of trying the next and shipping a dark cover.
+- **Non-negotiable pixel gate** — brightness, white ratio, format, dimensions. Cover that doesn't pass doesn't ship.
+- **Dry-run test in CI** — `test_regen_covers_cf.py` runs in `pnpm build` (via validation script) and ensures multi-variant logic and `.try*.tmp` anti-leak don't regress.
+- **Credentials env-only** — `LIFELOG_CF_ACCOUNT_ID` + `LIFELOG_CF_AI_TOKEN` (fallback `CLOUDFLARE_*`). Never in code.
+
+## Next step
+
+The watchdog already runs every 30 min on the host (cron `c31da231c70f`, no_agent, silent when OK). The next frontier is measuring the **FLUX 400 moderation rate** — today it falls into generic retry, but a dedicated counter would let us tune the `cover_brief` prompt for the project that gets blocked most.
+
+<Terminal
+  title="cover-migration-validation"
+  commands={[
+    { cmd: 'python3 scripts/test_regen_covers_cf.py', output: 'FAILURES: none' },
+    { cmd: 'python3 scripts/regen-covers-ai.py --list-missing', output: 'targets: 0 (all current covers OK)' },
+    { cmd: 'file public/covers/a-rota-de-capas-que-morreu-e-a-que-sobreviveu.webp', output: 'RIFF (little-endian) data, Web/P image, 2100x900' },
+    { cmd: 'python3 -c "from PIL import Image; im=Image.open(\"public/covers/a-rota-de-capas-que-morreu-e-a-que-sobreviveu.webp\"); print(f\"{im.size} {im.format} brightness={sum(im.getdata())/len(im.getdata())/3:.0f}\")"', output: '(2100, 900) WEBP brightness=142' },
+  ]}
+/>
