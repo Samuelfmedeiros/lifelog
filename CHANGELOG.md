@@ -8,6 +8,7 @@
 - `test(covers)`: `scripts/test_regen_covers_cf.py` — 3/3 contratos verdes (fetch falho não grava nem vaza `.try*`; multi-variante escura→clara grava 2100×900; limpeza sem resíduos).
 - Prova real: `dogwalk-o-backup-que-mentia` regenerada (58180 bytes, 86.6% brilho, 0.2% branco, bordas 715/715) e aprovada em auditoria visual individual.
 - Limpeza: 9 arquivos `.try*.tmp` versionados removidos do índice; `scripts/generate-cover.py` marcado como LEGADO (aponta pro canônico); `.env` local sem a chave do worker morto; `LIFELOG_MAP.md` atualizado.
+- Limpeza de resíduos (mesmo dia): `~/.hermes/scripts/lifelog-auto-pipeline.sh` (órfão, 0 crons) sai da rota morta — passo de covers lista slugs sem capa respeitando o `cover:` do frontmatter, chama o canônico e mantém fallback PIL com verificação de existência no fim (fail-closed); `portfolio-covers-autogen.py` (Portifólio, rota Worker morta) marcado DEPRECADO — migração do Portifólio é tarefa futura; `AGENTS.md` com bloco de sessão 2026-12-09 e ponteiro corrigido. Backups `*.bak-20261209`.
 
 ## [2026-11-27] (continuação) - gate de pixels no pipeline + falha rápida sem chave
 
