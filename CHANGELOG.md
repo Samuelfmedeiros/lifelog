@@ -1,5 +1,12 @@
 # 📋 CHANGELOG — LifeLog
 
+## [2026-12-10] - fix UI: aumento de contraste texto muted dark mode (6.42->7.44)
+
+- `fix(a11y)`: `--color-text-muted` ajustado de `#8b949e` para `#93a1a9` no dark mode
+- Texto 'Dev · Projetos · Estudos · Descobertas' agora tem contraste AAA (7.44:1, antes 6.42:1 proximo AA)
+- Adicionado teste `src/lib/constrast-a11y.test.ts` (4/4 passam)
+- Validado com `node scripts/ui-visual-probe.mjs` em mobile (320px) e desktop (390px)
+
 ## [2026-12-09] - migração da rota de capas: Worker próprio (morto) → Cloudflare Workers AI
 
 - `refactor(covers)`: rota ÚNICA de geração agora é `scripts/regen-covers-ai.py` → Cloudflare Workers AI (`@cf/black-forest-labs/flux-1-schnell`, cota gratuita diária). Credenciais em `~/.hermes/.env` (`CLOUDFLARE_ACCOUNT_ID` + `CLOUDFLARE_FULL_TOKEN`), nunca no repo.
