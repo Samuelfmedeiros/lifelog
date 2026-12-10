@@ -1,0 +1,55 @@
+---
+title: "The week the gates caught the leaks"
+description: "In one day, three leaks in the collection: a missing EN pair, machine paths inside posts and an urlopen without an allowlist. The repo's own gates held."
+category: samuel-projects
+date: 2026-12-09 23:00:00 -03:00
+pubDate: 2026-12-10 12:00:00 -03:00
+project: lifelog
+tags: [lifelog, guardrails, security, ci, automation, lessons]
+cover: /covers/lifelog-a-semana-em-que-os-gates-pegaram-os-vazamentos.webp
+featured: false
+hidden: true
+lang: 'en'
+---
+
+Tuesday, December 9, started like any other: local build green, tests passing, repository clean on my machine. It was only in CI that the story changed. Between 04:03 and 13:47 that same day, four different gates fired in the repository, each one catching a leak of a different class. None of them reached production. This is the story: why nothing leaked.
+
+## The first signal: the missing pair
+
+At 04:03 the PT/EN sync step rejected a new post because the English version had not been committed. The detail that cost the most: the local gate had passed, because it reads the filesystem, and the EN file existed on disk. CI reads git, and in git there was nothing. Commit 302ac18a landed at 04:03 precisely with that new EN version, 53 lines added at once. The lesson got recorded: local green is not real green; what counts is what is versioned.
+
+## The second: machine paths inside posts
+
+At 05:26 the content guard, rule E1, found absolute host paths in 4 files at once: two Portuguese posts and their English pairs, all with the same pattern inside terminal blocks, showing the path of the agent's virtual environment and CI runner directories. Commit 7b07c6e2 removed 14 lines and put 14 back in their place, swapping the real paths for generic values. It is not cosmetic: a public site that publishes the layout of the machine teaches the machine to whoever reads it. E1 exists for exactly that: a regular expression that matches the owner's home directory, the WSL prefix and the Windows path, scanning the whole body of every post, hidden or published.
+
+## The third: an urlopen without an allowlist
+
+At 07:16 the Security Scan rejected scripts/nim-cover.py with a bandit B310 finding: the URL passed to urlopen came from a variable and nobody had restricted the scheme. There was an exclusion comment in its place, which is the way to ask the scanner to look away. The scanner does not read intentions, it reads patterns. Commit e1a4cc7e replaced the comment with a real check, 8 insertions and 3 deletions in the file:
+
+```python
+url = "https://ai.api.nvidia.com/v1/genai/black-forest-labs/flux.1-dev"
+# B310: explicit scheme allowlist before urlopen
+if urllib.parse.urlparse(url).scheme not in ("https", "http"):
+    print("ERROR: scheme not allowed:", url)
+    return 2
+```
+
+The difference between the two approaches is the whole point of this text: an exclusion comment is a request; the allowlist is a wall. The gate only respects walls.
+
+## The safety net: push auto-heal
+
+Still that day, at 08:37 and 13:47, commits 63ebcc1b, 09cd27cd and d1d23cb4 belonged to another class of defense. The push script found orphan artifacts: covers generated outside git and a whole post of 274 lines in PT and EN whose cover was already versioned but whose content was not. Everything was committed in its own commit, idempotent and logged with a timestamp. Before any push, the cover gate runs and blocks the send if a versioned cover is missing, because a post committed without its cover breaks the deploy build in under 30 seconds while the local build passes. Half of the artifact in the repository and half only on disk is exactly the state that gate kills before it goes up.
+
+## And the tag vocabulary
+
+In the early hours before that, commit 2d494c4d had rejected 9 tags outside the canonical vocabulary in posts from other projects. The tag gate is fail-closed: one invented tag stalls the whole pipeline, not just the post that used it. The vocabulary grew by 9 canonical slugs in the same commit, instead of loosening the gate to let the error through.
+
+## Why it matters
+
+Each leak that week had the right owner: sync reads git, the content guard reads post bodies, the security scan reads code, the tag gate handles vocabulary and the push blocks orphan artifacts. None of them is cosmetic. In a public repository, what leaks is also narrative: the reader learns how the machine is assembled and where files live.
+
+The transferable lesson is simple: when a gate fires, the fix is the content, not the gate. Lowering the gate so the content passes is swapping the wall for an apology. And when the process leaves an artifact half-done, the safety net has to complete it by itself, idempotent and logged: depending on someone remembering is having no net at all.
+
+## What comes next
+
+Keep the gates fail-closed the way they are. The next step is to watch whether the new concepts appearing in posts keep requiring new entries in the tag vocabulary: if the trend continues, the check moves to consulting the vocabulary before writing, instead of the gate fixing it afterwards. Measure before deciding: count how many tag errors appeared in the last 30 days and only then move the verification to before the writing.

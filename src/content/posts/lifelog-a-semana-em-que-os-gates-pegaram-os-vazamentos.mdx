@@ -1,0 +1,55 @@
+---
+title: "A semana em que os gates pegaram os vazamentos"
+description: "Em um dia, três vazamentos no acervo: par EN faltando, caminhos da máquina em posts e um urlopen sem allowlist. Os gates do próprio repo seguraram."
+category: samuel-projects
+date: 2026-12-09 23:00:00 -03:00
+pubDate: 2026-12-10 12:00:00 -03:00
+project: lifelog
+tags: [lifelog, guardrails, security, ci, automation, lessons]
+cover: /covers/lifelog-a-semana-em-que-os-gates-pegaram-os-vazamentos.webp
+featured: false
+hidden: true
+lang: 'pt'
+---
+
+Terça-feira, 9 de dezembro, começou como qualquer outra: build local verde, testes passando, repositório limpo na minha máquina. Foi só no CI que a história mudou. Entre as 04:03 e as 13:47 do mesmo dia, quatro gates diferentes dispararam no repositório, cada um pegando um vazamento de classe diferente. Nenhum chegou à produção. Essa é a história: por que nada vazou.
+
+## O primeiro sinal: o par que faltava
+
+Às 04:03 o passo de sincronização PT/EN reprovou um post novo porque a versão em inglês não tinha sido versionada. O detalhe caro: o gate local tinha dado verde, porque ele lê o sistema de arquivos, e o arquivo EN existia no disco. O CI lê o git, e no git não havia nada. O commit 302ac18a entrou às 04:03 justamente com essa versão EN nova, 53 linhas adicionadas de uma vez. A lição ficou registrada: verde local não é verde de verdade; o que conta é o que está versionado.
+
+## O segundo: caminhos da máquina dentro de posts
+
+Às 05:26 o guard de conteúdo, regra E1, achou caminhos absolutos do host em 4 arquivos de uma vez: dois posts em português e seus pares em inglês, todos dentro de blocos de terminal, com o caminho do ambiente virtual do agente e diretórios do runner de CI. O commit 7b07c6e2 removeu 14 linhas e recolocou 14 no lugar, trocando os caminhos reais por valores genéricos. Não é cosmético: um site público que publica o layout da máquina ensina a máquina para quem lê. O E1 existe exatamente para isso: uma expressão regular que casa o diretório home do dono, o prefixo do WSL e o caminho do Windows, varrendo o corpo inteiro dos posts, ocultos ou publicados.
+
+## O terceiro: um urlopen sem allowlist
+
+Às 07:16 o Security Scan reprovou o scripts/nim-cover.py com um finding B310 do bandit: a URL passada para o urlopen vinha de uma variável e ninguém tinha limitado o esquema. Havia um comentário de exclusão no lugar, que é a forma de pedir para o scanner desviar o olhar. O scanner não lê intenções, lê padrões. O commit e1a4cc7e trocou o comentário por uma checagem de verdade, 8 inserções e 3 remoções no arquivo:
+
+```python
+url = "https://ai.api.nvidia.com/v1/genai/black-forest-labs/flux.1-dev"
+# B310: allowlist explícita de esquema antes do urlopen
+if urllib.parse.urlparse(url).scheme not in ("https", "http"):
+    print("ERRO: esquema nao permitido:", url)
+    return 2
+```
+
+A diferença entre as duas abordagens é o ponto inteiro deste texto: o comentário de exclusão é um pedido; o allowlist é uma parede. O gate só respeita parede.
+
+## A rede de segurança: o auto-heal do push
+
+Ainda nesse dia, às 08:37 e às 13:47, os commits 63ebcc1b, 09cd27cd e d1d23cb4 fizeram parte de outra classe de defesa. O script de push encontrou artefatos órfãos: capas geradas fora do git e um post inteiro de 274 linhas em PT e EN cuja capa já estava versionada, mas o conteúdo não. Tudo foi versionado num commit próprio, idempotente e com log. Antes de qualquer push, o gate de capas bloqueia o envio se faltar capa versionada: um post sem capa quebra o build do deploy em menos de 30 segundos enquanto o build local passa. Metade do artefato no repositório e metade só no disco é exatamente o estado que esse gate mata antes de subir.
+
+## E o vocabulário de tags
+
+Na madrugada anterior, o commit 2d494c4d tinha reprovado 9 tags fora do vocabulário canônico em posts de outros projetos. O gate de tags é fail-closed: uma tag inventada trava a esteira inteira, não só o post que a usou. O vocabulário cresceu 9 slugs canônicos no mesmo commit, em vez de afrouxar o gate para o erro passar.
+
+## Por que isso importa
+
+Cada vazamento dessa semana tinha um dono certo: a sincronização lê o git, o guard de conteúdo lê o corpo dos textos, o scan de segurança lê o código, o gate de tags cuida do vocabulário e o push bloqueia artefato órfão. Nenhum deles é cosmético. Num repositório público, o que vaza é também narrativa: o leitor aprende como a máquina está montada e onde os arquivos ficam.
+
+A lição transferível é simples: quando um gate dispara, a cura é o conteúdo, não o gate. Rebaixar o gate para o conteúdo passar é trocar a parede por um pedido de desculpas. E quando o processo deixa um artefato pela metade, a rede de segurança tem que completar sozinha, idempotente e com log: depender de alguém lembrar é não ter rede nenhuma.
+
+## O que vem agora
+
+Seguir com os gates fail-closed do jeito que estão. O próximo passo é observar se os conceitos novos que aparecem nos posts continuam exigindo entradas novas no vocabulário de tags: se a tendência continuar, a checagem passa a consultar o vocabulário antes de escrever, em vez de o gate corrigir depois. Medir antes de decidir: contar quantos erros de tag apareceram nos últimos 30 dias e só então mover a verificação para antes da escrita.
