@@ -44,7 +44,7 @@ lifelog/
 │   ├── covers/                    # AI covers (webp, 21:9)
 │   └── patterns/                  # Themed SVGs per project
 ├── scripts/
-│   ├── generate-cover.py          # AI cover generation (Cloudflare Worker)
+│   ├── regen-covers-ai.py       # AI cover generation (Cloudflare Workers AI — rota única)
 │   ├── check-lang-sync.py         # PT/EN sync checker
 │   ├── cleanup-post.sh            # Post cleanup
 │   └── ...                        # Capture/screenshot helpers
@@ -120,14 +120,13 @@ pnpm test:debug        # Playwright E2E (debug mode)
 ## 📡 Scripts
 
 ```bash
-# Generate AI cover for a post
-python3 scripts/generate-cover.py <slug>
+# Generate AI cover for a post (Cloudflare Workers AI, rota única + gate de pixels)
+python3 scripts/regen-covers-ai.py <slug>
 
-# Generate covers for all posts missing one
-python3 scripts/generate-cover.py --all
+# List posts without a real cover
+python3 ~/.hermes/scripts/verify-covers-ai.py --hidden --dry-run
 
-# List posts without a cover
-python3 scripts/generate-cover.py --list-missing
+# Nota: scripts/generate-cover.py está LEGADO (aponta para o canônico acima)
 
 # Check PT/EN sync
 python3 scripts/check-lang-sync.py

@@ -15,7 +15,7 @@
 | Busca | **Fuse.js 7.4** (self-hosted /vendor/) | Fuzzy search, zero dependência externa |
 | Fonte | **Inter** (Google Fonts) | Limpa, boa legibilidade técnica |
 | Deploy | **Vercel** (GitHub auto) | CI/CD grátis, preview deployments |
-| Capas AI | **Cloudflare Workers AI** (FLUX.1 Schnell) | Grátis, sem texto na imagem |
+| Capas AI | **Cloudflare Workers AI** (FLUX.1 Schnell, cota grátis) — via `scripts/regen-covers-ai.py` | Grátis, sem texto na imagem; gate de pixels claro + crop 21:9 no script canônico |
 | Ícones | **Emoji unicode** | Zero dependência, consistente cross-platform |
 | Gerenciador | **pnpm** | Mais rápido que npm/yarn, lockfile deterministic |
 
@@ -58,11 +58,12 @@
 │       └── themes.css            # Dark/Light + temas por projeto
 │
 ├── public/
-│   ├── covers/                   # 14 capas AI (FLUX.1, webp, 21:9)
+│   ├── covers/                   # capas AI (FLUX.1 via Cloudflare Workers AI, webp, 21:9)
 │   └── patterns/                 # 5 SVGs de fundo (grid, notebook, paws, etc.)
 │
 ├── scripts/
-│   └── generate_cover.py         # Geração de capas via Cloudflare Worker
+│   └── regen-covers-ai.py        # Rota ÚNICA de capas: Cloudflare Workers AI (FLUX.1 schnell) + gate + crop 21:9
+│                                  # generate-cover.py = LEGADO (Worker próprio, morto 09/12/2026) — não usar
 │
 ├── astro.config.mjs              # Config: site URL, Tailwind, MDX
 ├── package.json                  # Dependências
@@ -211,16 +212,16 @@ Build:         npm run build → dist/
 Auto-deploy:   Push no main → Vercel CI
 ```
 
-### 🤖 Cloudflare Worker (Capas AI) — Funcionando
+### 🤖 Capas AI (Cloudflare Workers AI) — Funcionando
 ```
-Worker:        lifelog-capa
-URL:           {configurado via LIFELOG_COVER_WORKER_URL no .env}
-Modelo:        @cf/black-forest-labs/flux-1-schnell
-API Key:       {configurada no worker}
-Estilo:        Sem texto, tema por projeto
-Script:        ~/lifelog/scripts/generate-cover.py
-Uso:           python3 scripts/generate-cover.py <slug>
-               python3 scripts/generate-cover.py --all
+Rota única:    scripts/regen-covers-ai.py <slug>   (fonte única: prompt+gate+crop)
+Modelo:        @cf/black-forest-labs/flux-1-schnell (square 1024x1024, steps=4, JSON-only)
+Credenciais:   CLOUDFLARE_ACCOUNT_ID + CLOUDFLARE_FULL_TOKEN em ~/.hermes/.env (nunca no repo)
+Watchdog:      ~/.hermes/scripts/verify-covers-ai.py (cron, silencioso; delega pro script do repo)
+Cota:          grátis DIÁRIA (neurons) — 429/402 = backoff 10-30s, até 4 tentativas; HTTP 400 é moderação do FLUX (retry)
+Gate:         cover_gate.py — 2100x900, brilho ≥80%, branco ≤1%, bordas ≥120; reprova = não grava
+Histórico:     Worker próprio lifelog-capa (NXDOMAIN), NVIDIA NIM (404) e ComfyUI local (F:/ Windows)
+               ABOLIDOS em 09/12/2026; Pollinations reprovada (renderiza escuro, gate exige claro)
 ```
 
 ### 📰 RSS
@@ -268,7 +269,7 @@ Exclui:        node_modules, .astro, dist, .git, .vercel, demos
 ```
 src/content/drafts/queue.json
   → Pipeline gerador (LLM phi4) → MDX
-    → Gera capa (Worker AI)
+    → Gera capa (Cloudflare Workers AI via regen-covers-ai.py, gate claro)
       → Commit + Push automático
 ```
 

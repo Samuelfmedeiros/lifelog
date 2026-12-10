@@ -1,5 +1,14 @@
 # 📋 CHANGELOG — LifeLog
 
+## [2026-12-09] - migração da rota de capas: Worker próprio (morto) → Cloudflare Workers AI
+
+- `refactor(covers)`: rota ÚNICA de geração agora é `scripts/regen-covers-ai.py` → Cloudflare Workers AI (`@cf/black-forest-labs/flux-1-schnell`, cota gratuita diária). Credenciais em `~/.hermes/.env` (`CLOUDFLARE_ACCOUNT_ID` + `CLOUDFLARE_FULL_TOKEN`), nunca no repo.
+- Cadeia antiga ABOLIDA: Worker próprio `lifelog-capa...workers.dev` (NXDOMAIN no DNS), NVIDIA NIM (404, catálogo sem modelo de imagem), ComfyUI local (era `F:/` do Windows) e fallback remoto Douglas. Pollinations reprovada: renderiza escuro e o gate exige claro.
+- Watchdog `~/.hermes/scripts/verify-covers-ai.py` (cron 27419f2d064d) reescrito: não gera mais imagem em casa, delega pro script canônico do repo (prompt/gate/crop em um lugar só). Mantém re-encode de JPEG→WebP, pós-órfão, checagem de drift CDN×repo e VLM opcional (`LIFELOG_COVER_VLM=1`).
+- `test(covers)`: `scripts/test_regen_covers_cf.py` — 3/3 contratos verdes (fetch falho não grava nem vaza `.try*`; multi-variante escura→clara grava 2100×900; limpeza sem resíduos).
+- Prova real: `dogwalk-o-backup-que-mentia` regenerada (58180 bytes, 86.6% brilho, 0.2% branco, bordas 715/715) e aprovada em auditoria visual individual.
+- Limpeza: 9 arquivos `.try*.tmp` versionados removidos do índice; `scripts/generate-cover.py` marcado como LEGADO (aponta pro canônico); `.env` local sem a chave do worker morto; `LIFELOG_MAP.md` atualizado.
+
 ## [2026-11-27] (continuação) - gate de pixels no pipeline + falha rápida sem chave
 
 - `feat(covers)`: `scripts/cover_gate.py` mede dimensão/brightness/branco/bordas; `regen-covers-ai.py` tenta até `LIFELOG_COVER_TRIES` (3) variantes e só salva a que passa — antes, 3 de 10 capas reprovadas entrariam no ar.

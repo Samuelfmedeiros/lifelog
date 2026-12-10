@@ -1,6 +1,18 @@
 #!/usr/bin/env python3
 """
-LifeLog — Geração de Capas AI via Cloudflare Worker (FLUX.1 Schnell)
+DEPRECADO (09/12/2026) — NÃO USAR.
+
+Este script gerava capas via Worker PRÓPRIO (lifelog-capa.samuelandrademedeiors.workers.dev),
+que morreu: NXDOMAIN no DNS desde 09/12/2026. A rota única agora é
+Cloudflare Workers AI, harnessada por:
+
+    python3 scripts/regen-covers-ai.py <slug>
+
+Motivo da centralização: prompt (cover_brief), gate de pixels CLARO e crop 21:9
+vivem em UM lugar só. Este arquivo fica guardado como LEGADO/histórico — não
+apontar cron, watchdog ou pipeline pra ele.
+
+(original) LifeLog — Geração de Capas AI via Cloudflare Worker (FLUX.1 Schnell)
 
 Uso:
   python3 generate_cover.py <slug>           # Gera capa para um post

@@ -25,7 +25,7 @@
 | **SCA** | `pnpm audit` — zero vulns | ✅ |
 | **SAST** | ESLint + `eslint-plugin-security` — 20 warnings (todos em testes, risco zero) | ✅ |
 | **Secrets** | `VERCEL_TOKEN` + `TELEGRAM_BOT_TOKEN` → GitHub Secrets | ✅ |
-| **.env** | `LIFELOG_COVER_API_KEY` local, `.gitignore` cobre | ✅ |
+| **.env** | Credenciais de capa (`CLOUDFLARE_ACCOUNT_ID` + `CLOUDFLARE_FULL_TOKEN`) ficam em `~/.hermes/.env`, fora do repo; `.env` local não tem chave | ✅ 09/12/2026 |
 | **HTTPS** | Vercel força HTTPS + HSTS preload | ✅ |
 | **Dependências** | Astro 7.1.6, Tailwind 4.3.3, pnpm lockfile versionado | ✅ |
 | **Input validation** | FilterBar com busca textual — query params sanitizados pelo browser (SSG) | ✅ |
@@ -70,8 +70,8 @@
 
 ### Conteúdo (MDX)
 - [x] Sem user input (só Samuel publica)
-- [x] Cover API key em `.env` (fora do git)
-- [x] Capas geradas via Cloudflare Worker (API key no backend, não no front)
+- [x] Sem credencial de capa no repo — token do Cloudflare Workers AI só em `~/.hermes/.env`
+- [x] Capas geradas via Cloudflare Workers AI (rota única `scripts/regen-covers-ai.py`; token no ambiente, nunca no front)
 
 ### Monitoramento
 - [x] `security-headers.spec.ts` (DAST) — testa headers em produção
