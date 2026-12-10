@@ -1,10 +1,18 @@
 # 📖 LifeLog — Session Hub
 
+## Sessão 2026-12-09 — migração da rota de capas para Cloudflare Workers AI (rota única)
+
+- **Rota única de capas**: `python3 scripts/regen-covers-ai.py <slug> ...` via Cloudflare Workers AI (`@cf/black-forest-labs/flux-1-schnell`, cota gratuita; credenciais `CLOUDFLARE_ACCOUNT_ID`/`CLOUDFLARE_FULL_TOKEN` só em `~/.hermes/.env`, nunca no repo).
+- **Cadeia antiga ABOLIDA**: Worker próprio `lifelog-capa...workers.dev` (NXDOMAIN), NVIDIA NIM (404), ComfyUI local e fallback remoto Douglas. `scripts/generate-cover.py` virou LEGADO com banner DEPRECADO — não apontar cron/watchdog/pipeline pra ele. Pollinations reprovada (render escura; o gate exige claro).
+- **Watchdog** `~/.hermes/scripts/verify-covers-ai.py` (cron `27419f2d064d`) delega ao script canônico; gate segue `scripts/cover_gate.py` (2100×900, brilho ≥80%, branco ≤1%, bordas ≥120; `LIFELOG_COVER_TRIES` controla tentativas). Nenhuma variante reprovada é gravada.
+- **Limitações medidas do CF**: sem `seed`, sem `width/height` custom (só 1024×1024 quadrado; crop central 21:9), resposta JSON-only, não-determinístico; HTTP 400 intermitente = moderação de conteúdo, é retry com backoff.
+- **Pipeline** `~/.hermes/scripts/lifelog-auto-pipeline.sh` atualizado: passo de covers lista slugs sem capa e chama o canônico (fallback PIL placeholder só se a rota CF falhar, com verificação de existência no fim). `portfolio-covers-autogen.py` (Portifólio, rota morta) marcado DEPRECADO — migração do Portifólio é tarefa futura.
+
 ## Sessão 2026-11-27 (continuação) — gate de pixels no pipeline + falha rápida sem chave
 
 - **`scripts/cover_gate.py`** (novo): gate determinístico de capa — 2100×900, brightness ≥80%, branco ≤1%, bordas ≥120. `medir`/`passa`/`score`/`motivo_reprovacao`. `LIFELOG_COVER_TRIES` (default 3) controla tentativas.
 - **`regen-covers-ai.py`**: antes aceitava a primeira imagem do Worker; agora tenta até `TRIES` variantes (o Worker é não-determinístico), compõe 21:9, mede e **só salva se passar no gate**. Se nenhuma passar: `REPROVADA <slug>` e `return False` — nenhuma capa ruim é gravada nem commitada.
-- **`generate-cover.py`**: `API_KEY = "dev-capa-key"` removido; sem `LIFELOG_COVER_API_KEY` a função falha com causa clara em vez de gerar 401 indistinguível.
+- **`generate-cover.py`**: `API_KEY = "dev-capa-key"` removido; sem `LIFELOG_COVER_API_KEY` a função falha com causa clara em vez de gerar 401 indistinguível. (LEGADO DEPRECADO desde 09/12/2026 — rota única: `regen-covers-ai.py`; ver sessão 2026-12-09 acima.)
 - **Testes**: `scripts/test_cover_gate.py` (6 casos sintéticos) + `test_cover_brief.py` (7) = 13 verdes.
 - **Pendências registradas no ledger**: #1854 (mesclar memórias do Yurumi 16:9→21:9 — embedder em circuit breaker), #1855 (BLOQUEIO-DONO: posts novos e `.bak` untracked).
 
