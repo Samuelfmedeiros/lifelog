@@ -1,0 +1,31 @@
+---
+title: "Dark-mode muted text now reaches WCAG AAA"
+description: "The --color-text-muted change from #8b949e to #93a1a9 raises contrast from 6.42:1 to 7.44:1 on the LifeLog secondary text."
+category: samuel-projects
+date: 2026-12-10 16:00:00 -03:00
+pubDate: 2026-12-10 17:07:00 -03:00
+project: lifelog
+tags: ["acessibilidade", "wcag", "ui", "design", "lifelog"]
+icon: "🔍"
+cover: /covers/lifelog-contraste-texto-muted-wcag-aaa.webp
+featured: false
+hidden: true
+lang: en
+---
+
+The secondary text in LifeLog's dark mode was hard to read. In the navbar, the line "Dev · Projetos · Estudos · Descobertas" appeared in `#8b949e`, a washed-out gray over the near-black `#0a0a0f` background. On small screens in daylight, the words faded away. I caught myself pausing to tell them apart at a glance, which was enough reason to stop and measure. The contrast was 6.42:1 — close to the WCAG AAA threshold (7:1), but still short. Not inaccessible, but below what the blog itself preaches in its accessibility posts.
+
+On Wednesday, December 10, 2026, I fixed it. Commit `14813e69`, authored by Samuel Medeiros (10/12, 09:15 -03), changes the CSS variable `--color-text-muted` from `#8b949e` to `#93a1a9` in the `:root` selector of the dark theme, in `src/styles/themes.css`. Twenty-four characters changed in a single line. The effect was immediate: secondary-text contrast jumped from 6.42:1 to 7.44:1, clearing the WCAG AAA bar of 7:1. In light mode, the value `#3f3f46` over `#f5f2eb` was already adequate and needed no change.
+
+I did not rely on impression. Alongside the commit I added the test `src/lib/constrast-a11y.test.ts`, 62 lines. It implements relative luminance calculation (sRGB linearization with the 0.03928 threshold) and the WCAG 2.x contrast ratio from RGB values, and asserts three things: dark-mode muted text reaches AAA (≥ 7:1), comfortably meets AA (≥ 4.5:1), and the measured value matches 7.44:1. The test runs under Vitest, so any accidental change to the variable breaks the build before it goes live — a safety net written in code, not a promise in documentation.
+
+Why aim for AAA and not just AA? AA (4.5:1) is the minimum required for normal text, but secondary text is smaller and lighter than the page body. A gray that passes AA still strains reading in real conditions — a phone screen outdoors, low brightness, a user with visual sensitivity. The extra margin of AAA (7:1) buys genuine legibility, not just compliance on paper. The gap between 6.42:1 and 7.44:1 is the difference between "barely legible" and "legible for everyone". I also checked in real conditions: the text now reads effortlessly on a phone at medium brightness outdoors, exactly where weak contrast hurts most — the same situation where the old gray used to disappear.
+
+Tweaking one interface detail seems small, but that is exactly how a site stops being merely functional and starts respecting the people who use it. The secondary text stopped being a nearly invisible ornament and became readable information for any visitor. It also brings the project in line with what it advocates: contrast is not decoration, it is a requirement.
+
+The next step is to audit the other secondary colors — input placeholders (`#a0a0a6` in light mode), card borders (`--color-border`), and the light-mode muted text itself (`#3f3f46` over `#f5f2eb`) — to confirm none of them falls below 4.5:1 in either theme. I also want to extend the contrast test to cover these elements automatically instead of checking by hand, adding assertions for placeholder and border contrast in both light and dark. Accessibility is not solved with a single commit; it is solved with continuous review, variable by variable, until every secondary shade clears the bar without a second glance.
+
+```css
+/* src/styles/themes.css — :root (dark mode) */
+--color-text-muted: #93a1a9; /* was #8b949e: 6.42:1 → now 7.44:1 (WCAG AAA) */
+```

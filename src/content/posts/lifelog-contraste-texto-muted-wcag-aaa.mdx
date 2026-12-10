@@ -1,0 +1,31 @@
+---
+title: "Texto muted do dark mode agora atinge WCAG AAA"
+description: "Ajuste de --color-text-muted de #8b949e para #93a1a9 leva o contraste de 6,42:1 para 7,44:1 no texto secundário do LifeLog."
+category: samuel-projects
+date: 2026-12-10 16:00:00 -03:00
+pubDate: 2026-12-10 17:07:00 -03:00
+project: lifelog
+tags: ["acessibilidade", "wcag", "ui", "design", "lifelog"]
+icon: "🔍"
+cover: /covers/lifelog-contraste-texto-muted-wcag-aaa.webp
+featured: false
+hidden: true
+lang: pt
+---
+
+O texto secundário do LifeLog no modo escuro estava difícil de ler. Na navbar, a linha "Dev · Projetos · Estudos · Descobertas" aparecia em `#8b949e`, um cinza desbotado sobre o fundo quase preto `#0a0a0f`. Em telas pequenas, sob luz do dia, as palavras sumiam no fundo. Eu mesmo demorava a distingui-las num olhar rápido, e isso me incomodou o suficiente para parar e medir. O contraste era 6,42:1 — próximo do limiar WCAG AAA (7:1), mas ainda abaixo. Não era inacessível, mas não estava à altura do que o próprio blog prega nos posts de acessibilidade.
+
+Na quarta-feira, 10 de dezembro de 2026, corri isso. O commit `14813e69`, de autoria de Samuel Medeiros (10/12, 09:15 -03), ajusta a variável CSS `--color-text-muted` de `#8b949e` para `#93a1a9` no seletor `:root` do tema escuro, no arquivo `src/styles/themes.css`. São vinte e quatro caracteres mudados em uma linha. O efeito foi imediato: o contraste do texto secundário saltou de 6,42:1 para 7,44:1, ultrapassando o limiar WCAG AAA de 7:1. No tema claro, o valor `#3f3f46` sobre `#f5f2eb` já estava adequado e não precisou de ajuste.
+
+Não fiquei no achismo. Junto ao commit, adicionei o teste `src/lib/constrast-a11y.test.ts`, com 62 linhas. Ele implementa o cálculo de luminância relativa (linearização sRGB com o limiar de 0,03928) e a relação de contraste WCAG 2.x a partir dos valores RGB das cores, e afirma três coisas: o texto muted no dark mode atinge AAA (≥ 7:1), atende confortavelmente ao AA (≥ 4,5:1), e o valor medido confere com 7,44:1. O teste roda no Vitest, então qualquer alteração acidental na variável quebra o build antes de chegar ao ar. É uma rede de segurança escrita em código, não uma promessa na documentação.
+
+Por que mirar em AAA e não só em AA? O AA (4,5:1) é o mínimo exigido para texto normal, mas o texto secundário é menor e menos pesado que o corpo da página. Um cinza que passa no AA ainda cansa a leitura em condições reais — tela de celular ao ar livre, brilho baixo, usuário com sensibilidade visual. A margem extra do AAA (7:1) compra legibilidade de verdade, não apenas conformidade no papel. A diferença entre 6,42:1 e 7,44:1 é o que separa "quase legível" de "legível para todos". Verifiquei também em condições reais: o texto agora lê sem esforço num celular com brilho médio, ao ar livre, que é exatamente onde o contraste fraco mais prejudica. Antes, em luz forte, `#8b949e` sobre `#0a0a0f` exigia esforço para decodificar cada palavra. Agora não.
+
+Ajustar um detalhe de interface parece pouco, mas é exatamente desse modo que um site deixa de ser apenas funcional e passa a respeitar quem o usa. O texto secundário deixou de ser um adorno quase invisível e virou informação legível para qualquer visitante. Também coloca o projeto em coerência com o que ele próprio defende: contraste não é enfeite, é requisito.
+
+O próximo passo é auditar as outras cores secundárias do tema — o placeholder dos inputs (`#a0a0a6` no claro), a borda dos cards (`--color-border`) e o próprio texto muted no tema claro (`#3f3f46` sobre `#f5f2eb`) — para garantir que nenhuma delas fica abaixo de 4,5:1 em nenhum dos dois temas. Também quero estender o teste de contraste para cobrir esses elementos automaticamente, em vez de conferir à mão. Acessibilidade não se resolve com um único commit; se resolve com revisão contínua, variável por variável.
+
+```css
+/* src/styles/themes.css — :root (dark mode) */
+--color-text-muted: #93a1a9; /* era #8b949e: 6,42:1 → agora 7,44:1 (WCAG AAA) */
+```
