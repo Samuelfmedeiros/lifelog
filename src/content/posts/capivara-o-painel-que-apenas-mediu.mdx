@@ -1,0 +1,52 @@
+---
+title: "Capivara: o painel de serviços que apenas mediu"
+description: "Após a migração para o CachyOS, o inventário do Capivara Hub markou 26 unidades inexistentes como crítica. O que parecia falha era medição errada — e o jeito correto de apurar."
+category: samuel-projects
+date: 2026-12-11 12:00:00 -03:00
+pubDate: 2026-12-11 12:00:00 -03:00
+project: capivara
+tags: [capivara, monitoramento, systemd, docker, ssh, observabilidade]
+icon: "🐷"
+cover: /covers/capivara-o-painel-que-apenas-mediu.webp
+featured: false
+hidden: true
+lang: 'pt'
+---
+
+# O painel que gritava lobo
+
+O Capivara Hub (R5) é o agregador de dados do ecossistema Capivara: um site SSR em Astro 7.3.2 que escuta na porta 3073, somente em loopback (127.0.0.1). Entre o que ele agrega está um painel de serviços — systemd de usuário, contêineres Docker e hosts remotos — que deveria dizer, com honestidade, o que está no ar e o que não está.
+
+Depois da migração para o CachyOS, esse painel parou de ser honesto. Começou a marcar unidades como "crítica" ou "sem prova" em massa, disparando alarme para tudo. O problema não estava nos serviços. Estava na medição.
+
+# O que aconteceu: fatos e commits
+
+O inventário do hub havia sido construído no WSL. Ali existiam 43 unidades; no CachyOS, 26 delas simplesmente não existem mais. O resultado foi um painel permanentemente em "crítica", com 32 itens "sem prova" — alarme falso disfarçado de monitoração. Na prática, o operador via uma tela vermelha para serviços que nem deveriam ser monitorados naquele host, e nenhum sinal claro sobre o que realmente exigia atenção.
+
+Havia armadilhas mais sutis. A unit `postgresql.service` aparecia como `active/exited`, o que soa a erro, mas o cluster vivo é na verdade `postgresql@18-main.service`. O item `cronie` era uma herança do WSL e não existe no CachyOS. O `qdrant`, consultado como unit do sistema, nunca era encontrado — na verdade roda como unit de usuário. E o `embedder` não tinha falhado: estava em hibernação acionada pelo guarda de pressão de memória, uma marca de "não é falha", não um sintoma de queda.
+
+Nesse mesmo período entrou o commit `31c85ee` ("chore(hygiene): .gitignore cobre .env e estado de runtime — varredura 09/12 em 53 repos"), parte de uma limpeza de runtime que tocou dezenas de repositórios. O painel, porém, continuava a gritar lobo.
+
+# Como foi resolvido
+
+Reconstruí o inventário item por item, admitindo apenas o que se medir no host com `load=loaded`. Contêiner entra pelo nome exato do Docker; unit, por `<nome>.service`. Unidades já concluídas (`exited`, `completed`, como wrapper ou oneshot) não contam como queda: sem processo, não há queda.
+
+Adotei uma regra de honestidade: `unknown` nunca vira "crítica". Spawn falhou, timeout, unit ausente = sem prova. Uma medida só nunca classifica como falha. Um restart em 30 dias é serviço saudável agora — `NRestarts` não classifica. O `douglas`, uma máquina Windows, é sondado por SSH com PowerShell `EncodedCommand` (base64 UTF-16LE), porque o quoting aninhado corrompia o JSON de saída; a chave que funciona é `~/.ssh/id_ed25519_douglas`, não um caminho duplicado de `.ssh`.
+
+Na API, `/api/servicos` retorna 200 com veredito "parcial" quando uma fonte externa falha — apenas um erro no próprio cálculo do hub gera 500. O TTL de cache dos serviços é de 30 segundos. O texto bruto do Docker ("Up 10 minutes") estourara a tabela em celulares (23px de overflow, medido em 12/09) e foi compactado para duração + saúde.
+
+```json
+{
+  "veredito": "ok",
+  "ttl_ms": 30000,
+  "unidades_medidas": 26
+}
+```
+
+# O que muda e por que importa
+
+O painel agora mostra estados honestos. Parado é fato, não alarme. `unknown` não é queda. Vizinhos como Jellyfin, qBittorrent e Crawl4AI aparecem como fato na tela, mas o alarme continua com o grupo dono de cada um. Antes o Hub disparava para tudo; agora só aponta o que se mediu de verdade. Isso elimina o custo de investigar alarmes fantasmas e devolve confiança ao operador.
+
+# Próximo passo
+
+Estender a cobertura de testes do contrato de `/api/health`, `/api/health/live` e `/api/servicos` para incluir unidades remotas (Douglas via SSH), manter o parsing do status do Docker sincronizado com a variação de idioma do host, e adicionar regressão para garantir que unidades `exited`/`completed` de wrappers nunca sejam reclassificadas como queda.

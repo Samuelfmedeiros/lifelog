@@ -1,0 +1,52 @@
+---
+title: "Capivara: the service panel that only measured"
+description: "After migrating to CachyOS, the Capivara Hub inventory flagged 26 non-existent units as critical. What looked like failure was mismeasurement — and the right way to verify."
+category: samuel-projects
+date: 2026-12-11 12:00:00 -03:00
+pubDate: 2026-12-11 12:00:00 -03:00
+project: capivara
+tags: [capivara, monitoring, systemd, docker, ssh, observability]
+icon: "🐷"
+cover: /covers/capivara-o-painel-que-apenas-mediu.webp
+featured: false
+hidden: true
+lang: 'en'
+---
+
+# The panel that cried wolf
+
+The Capivara Hub (R5) is the data aggregator for the Capivara ecosystem: an SSR site on Astro 7.3.2 listening on port 3073, loopback-only (127.0.0.1). Among what it aggregates is a services panel — user systemd, Docker containers, and remote hosts — that should honestly tell what's up and what's down.
+
+After migrating to CachyOS, that panel stopped being honest. It started flagging units as "critical" or "unknown" in bulk, firing alarms for everything. The problem wasn't in the services. It was in the measurement.
+
+# What happened: facts and commits
+
+The hub's inventory had been built on WSL. There were 43 units there; on CachyOS, 26 of them simply don't exist anymore. The result was a panel permanently "critical", with 32 items "unknown" — false alarm disguised as monitoring. In practice, the operator saw a red screen for services that shouldn't have been monitored on that host at all, and no clear signal about what actually needed attention.
+
+There were subtler traps. The `postgresql.service` unit appeared as `active/exited`, which sounds like an error, but the live cluster is actually `postgresql@18-main.service`. The `cronie` item was a WSL legacy and doesn't exist on CachyOS. `qdrant`, queried as a system unit, was never found — it actually runs as a user unit. And the `embedder` hadn't failed: it was in hibernation triggered by the memory-pressure guard, a "not a failure" marker, not a crash symptom.
+
+In that same period came commit `31c85ee` ("chore(hygiene): .gitignore covers .env and runtime state — sweep 09/12 across 53 repos"), part of a runtime cleanup touching dozens of repositories. The panel, however, kept crying wolf.
+
+# How it was fixed
+
+I rebuilt the inventory item by item, admitting only what could be measured on the host with `load=loaded`. Container enters by exact Docker name; unit, by `<name>.service`. Already-completed units (`exited`, `completed`, like wrappers or oneshots) don't count as failure: no process, no failure.
+
+I adopted a honesty rule: `unknown` never becomes "critical". Spawn failed, timeout, unit missing = no evidence. A single measurement never classifies as failure. One restart in 30 days is a healthy service now — `NRestarts` doesn't classify. The `douglas`, a Windows machine, is probed via SSH with PowerShell `EncodedCommand` (base64 UTF-16LE), because nested quoting corrupted the JSON output; the key that works is `~/.ssh/id_ed25519_douglas`, not a duplicated `.ssh` path.
+
+In the API, `/api/servicos` returns 200 with "partial" verdict when an external source fails — only an error in the hub's own calculation produces 500. The services cache TTL is 30 seconds. The raw Docker text ("Up 10 minutes") had been breaking the mobile table (23px overflow, measured 12/09) and was compacted to duration + health.
+
+```json
+{
+  "verdict": "ok",
+  "ttl_ms": 30000,
+  "measured_units": 26
+}
+```
+
+# What changes and why it matters
+
+The panel now shows honest states. Down is fact, not alarm. `unknown` is not failure. Neighbors like Jellyfin, qBittorrent, and Crawl4AI appear as fact on screen, but the alarm stays with each one's owning group. Before the Hub fired at everything; now it only points to what was actually measured. That eliminates the cost of chasing phantom alarms and restores operator trust.
+
+# Next step
+
+Extend test coverage of the `/api/health`, `/api/health/live`, and `/api/servicos` contracts to include remote units (Douglas via SSH), keep Docker status parsing in sync with host locale variations, and add a regression guard so `exited`/`completed` wrapper units are never reclassified as failure.
