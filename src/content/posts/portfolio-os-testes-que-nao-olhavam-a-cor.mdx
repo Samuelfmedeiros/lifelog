@@ -1,0 +1,62 @@
+---
+title: "Os testes verdes que não olhavam a cor"
+description: "A campanha de contraste consertou as cores do portfólio, mas o teste que devia protegê-las tinha onze asserts que só verificavam que o token existia. A cura foi asserção real, controle negativo e o caminho da falha."
+date: 2026-12-11 03:00:00 -03:00
+pubDate: 2026-12-11 16:00:00 -03:00
+lang: 'pt'
+project: portfolio
+tags: [portfolio, frontend, testing, accessibility, contrast, wcag]
+icon: "🚀"
+cover: /covers/portfolio-os-testes-que-nao-olhavam-a-cor.webp
+featured: false
+hidden: true
+---
+
+## O verde que não provava nada
+
+A campanha de contraste do portfólio terminou na manhã de 7 de dezembro. As cores de proficiency, o rótulo de nível e o selo de categoria de skill passaram por mistura determinística até a banda do WCAG AA: o selo fechou em 10,91:1 no tema escuro e 6,69:1 no claro, contra 4,5:1 de exigência. O merge entrou com dez arquivos, e foi por isso que não percebi o problema na hora: os testes unitários de contraste também tinham sido escritos nessa leva.
+
+Só que os testes não olhavam a cor: olhavam a existência do token.
+
+O arquivo de teste percorria os dois temas e, para cada variável obrigatória, executava uma linha assim:
+
+```typescript
+expect(vars.whatsapp).toBeDefined();
+expect(vars["whatsapp-contrast"]).toBeDefined();
+expect(vars["bg-primary"]).toBeDefined();
+```
+
+`toBeDefined` passa para qualquer valor que não seja `undefined`. String vazia passa. A palavra `batata` passa. Um token renomeado sem querer, um bloco de tema apagado pela metade, uma cor comentada: tudo mantém o teste verde, porque a variável continua *existindo* no mapa extraído do CSS. Onze asserts, zero verificações de valor.
+
+## O teste que finge
+
+A gravidade não é o assert fraco, é o efeito em quem lê o resultado. A suíte ficou verde depois da campanha e eu tratei aquele verde como cobertura: se alguém trocasse o token por um cinza claro, pensei, o teste avisa. Não avisa. Ele só falha se a variável desaparecer, e a regressão que eu temia mantém a variável no lugar com o valor errado.
+
+A correção veio em um commit de uma linha e meia: em vez de perguntar se o token existe, perguntar se o token é uma cor. A asserção passou a casar o valor contra um padrão que só uma cor satisfaz:
+
+```typescript
+// asserts de verdade: o token existe E é uma cor CSS real (hex/var/mix),
+// não apenas definido (toBeDefined não conta como asserção).
+const COR = /^(#|var\(|oklch|rgba?\(|hsla?\(|color-mix\()/;
+expect(vars.whatsapp).toMatch(COR);
+```
+
+O teste continua determinístico e sem servidor: lê o CSS do disco, extrai as variáveis de cada tema e resolve referências encadeadas. A diferença é que o assert carrega a forma do dado, e cor quebrada não casa com o padrão. O teste falha antes do deploy.
+
+A segunda metade da cura foi o controle negativo, a parte que a maioria dos testes de token não tem. O arquivo guarda casos que *devem* reprovar para provar que a régua mede: texto branco puro sobre o fundo do botão do WhatsApp dava 1,98:1 no axe em produção, e o teste exige que o caso continue abaixo de 4,5:1. O acento alternativo cru marcava 4,41:1. Sem o controle negativo, passar e reprovar viram a mesma afirmação: esta suíte roda.
+
+## O outro verde: o caminho que nunca falhou
+
+No mesmo pacote havia um segundo buraco. O setup que sobe o preview tinha uma função de liberar porta que engolia qualquer erro do subprocesso e devolvia falso: timeout, permissão negada, comando ausente, tudo no mesmo destino. Nenhum teste exercitava aqueles caminhos, porque todos subiam o preview pelo caminho feliz. A função tinha um catch amplo e ninguém tinha perguntado o que acontecia quando ele disparava.
+
+A rodada de 7 de dezembro acrescentou um arquivo com cinco cenários de falha de subprocesso: timeout do utilitário de porta, permissão negada, binário ausente, falha de spawn e a porta que continua ocupada por um processo órfão que o kill não remove. Cada um fixa o comportamento da função: capturar o erro, devolver falso, não propagar exceção. E o pedido de identidade: se o servidor não responde no prazo, o setup lança um erro nomeado em vez de deixar a suíte falhar quinze minutos depois sem apontar causa.
+
+No dia seguinte, um desses testes novos foi apontado por usar uma forma de importação que a integração contínua reprova. A correção veio com o registro da decisão no caderno de design, cujo gate exige que a decisão cite os arquivos que cobre: agora são os doze da campanha. O teste funcionou: pegou um defeito real na primeira semana.
+
+## O que muda
+
+Um assert que não carrega a forma do dado é decoração: dá a mesma saída para valor certo e valor errado, e ninguém vai olhar o teste no dia em que o valor errado chegar. A regra que fica é uma pergunta antes de escrever qualquer assert: qual valor quebraria o sistema, e o assert reprova esse valor? Se nenhum valor reprova, o assert não é asserção.
+
+Junto vem a lição do caminho da falha: setup, hook e utilitário de infraestrutura ficam sem teste porque funcionam, e o teste só aparece quando a falha já custou uma rodada inteira. Os cinco cenários custaram menos do que a próxima falha de setup, que agora tem mensagem com causa.
+
+O próximo passo é aplicar a mesma pergunta nos asserts de contraste que sobraram em outros componentes: para cada um, existe um caso negativo que prova que a régua mede, ou só existe o verde.

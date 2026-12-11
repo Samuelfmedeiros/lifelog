@@ -1,0 +1,62 @@
+---
+title: "The green tests that never looked at the color"
+description: "The contrast campaign fixed the portfolio colors, but the test meant to protect them had eleven asserts that only checked that the token existed. The fix was a real assertion, a negative control, and the failure path."
+date: 2026-12-11 03:00:00 -03:00
+pubDate: 2026-12-11 16:00:00 -03:00
+lang: 'en'
+project: portfolio
+tags: [portfolio, frontend, testing, accessibility, contrast, wcag]
+icon: "🚀"
+cover: /covers/portfolio-os-testes-que-nao-olhavam-a-cor.webp
+featured: false
+hidden: true
+---
+
+## The green that proved nothing
+
+The portfolio contrast campaign finished on the morning of December 7th. The proficiency colors, the level label and the skill category badge had all been pushed through deterministic mixing until they landed in the WCAG AA band: the badge closed at 10.91:1 in the dark theme and 6.69:1 in the light one, against the required 4.5:1. The merge came in with ten files, and that is exactly why I did not notice the problem right away: the contrast unit tests had also been written in that batch.
+
+Except the tests were not looking at the color: they were looking at the token's existence.
+
+The test file walked both themes and, for every required variable, ran a line like this:
+
+```typescript
+expect(vars.whatsapp).toBeDefined();
+expect(vars["whatsapp-contrast"]).toBeDefined();
+expect(vars["bg-primary"]).toBeDefined();
+```
+
+`toBeDefined` passes for any value that is not `undefined`. An empty string passes. The word `potato` passes. A token renamed by accident, a theme block half-deleted, a color commented out: all of it keeps the test green, because the variable still *exists* in the map parsed from the CSS. Eleven asserts, eleven presence checks, zero value checks. The test carried the name of the problem in its title and had no relationship to it.
+
+## The test that pretends
+
+The severity is not the weak assert, but its effect on whoever reads the result. The suite went green after the campaign and I treated that green as coverage: if someone swapped the token for a light gray, I thought, the test would catch it. It would not. It only fails if the variable disappears, and the regression I was afraid of is exactly the one that leaves the variable in place with the wrong value.
+
+The fix came in a commit one and a half lines long, and it is simpler than the failure: instead of asking whether the token exists, ask whether the token is a color. The assertion started matching the value against a pattern that only a real CSS color satisfies:
+
+```typescript
+// real asserts: the token exists AND is a real CSS color (hex/var/mix),
+// not merely defined (toBeDefined does not count as an assertion).
+const COR = /^(#|var\(|oklch|rgba?\(|hsla?\(|color-mix\()/;
+expect(vars.whatsapp).toMatch(COR);
+```
+
+The test is still deterministic and serverless: it reads the CSS from disk, extracts the variables of each theme and resolves chained references. The difference is that the assert carries the shape of the data it is supposed to protect. A broken color does not match the pattern, and the test fails before the deploy.
+
+The second half of the fix was the negative control, the part most token tests do not have. The file keeps cases that *must* fail in order to prove the ruler still measures: pure white text over the WhatsApp button background sat at 1.98:1 in axe on production, and the test requires that case to stay below 4.5:1. The raw alternate accent measured 4.41:1 and passed scraping by on the human eye. Without the negative control, the case that passes and the one that fails turn into the same statement: this suite runs.
+
+## The other green: the path that never failed
+
+There was a second hole in the same package, of a different species. The setup that boots the preview for the whole suite had a port-release function that swallowed any subprocess error and returned false: timeout, permission denied, missing binary, all landing in the same place. No test exercised those paths, because every existing test walked the setup through the happy path. The function had a broad catch and nobody had asked what happened when it fired.
+
+The December 7th round added a file with five subprocess failure scenarios: port utility timeout, permission denied, missing binary, spawn failure, and the case where the port stays held by an orphan process the kill does not remove. Each scenario pins the behavior of the port-release function: catch the error, return false, do not propagate the exception. And the test for the identity request: when the server does not answer within the deadline, the setup throws a named error instead of continuing with a suite that will fail fifteen minutes later pointing at no cause.
+
+The next day, one of those new tests was flagged for using an import form continuous integration rejects. The fix came together with the decision record in the design log, and the gate that requires a logged decision to cite the files it covers now closes the twelve files of the campaign. The new test worked: it caught a real defect in its first week.
+
+## What changes
+
+An assert that does not carry the shape of the data is decoration: it returns the same output for a right value and a wrong one, and nobody will look at the test the day the wrong value arrives, because the test has always been green. The rule that stays is one question before writing any assert: which value would break the system, and does the assert fail for that value? If no value fails it, the assert is not an assertion.
+
+The failure-path lesson comes with it. Setup, hooks and infrastructure utilities go untested precisely because they work; the test only shows up after the failure has already cost a full run. Writing the five scenarios in the same batch as the color campaign cost less than the next setup failure, and the failure now carries a message with a cause.
+
+The next step is to ask the same question of the remaining contrast asserts in other components: for each one, does a negative case exist that proves the ruler measures, or does only the green exist?
