@@ -1,0 +1,137 @@
+---
+title: "Arachne: o staging que ensinou a respeitar o mount path"
+description: "Deploy no /arachne/ quebrou Service Worker, rotas de API e acessibilidade. Cada 404 no console era uma lição: paths relativos ao scope, includes() no lugar de startsWith, e o espaço que leitor de tela não ignora."
+category: samuel-projects
+date: 2026-12-11 09:12:00 -03:00
+pubDate: 2026-12-11 09:12:00 -03:00
+project: arachne
+tags: [arachne, service-worker, staging, pwa, accessibility, vue, typescript]
+icon: "🕷️"
+cover: /covers/arachne-o-staging-que-ensinou-a-respeitar-o-mount.webp
+featured: false
+hidden: true
+lang: 'pt'
+---
+
+import Terminal from '../../components/TerminalWidget.astro'
+
+## O mount que ninguém testou
+
+O Arachne roda em produção na raiz do domínio. O staging, porém, sobe em `hub.local/arachne/` — um subpath que ninguém havia validado de ponta a ponta. O deploy funcionava, o build passava, mas abrir o staging revelava 2 a 4 erros de console por carga:
+
+```text
+A bad HTTP response code (404) when fetching the script
+```
+
+O Service Worker tentava instalar `./manifest.json` e `./favicon.svg` a partir da raiz do domínio, não do scope `/arachne/`. O navegador seguia o caminho literal, batia em 404 e o SW morria no `install`. Paralelo a isso, as chamadas de API para `/api/*` não eram interceptadas pelo SW porque o `startsWith('/api/')` falhava quando a rota real era `/arachne/api/*`. E no topo da landing, o `<h1>` lia "emdados" para leitor de tela — um `<br>` sem espaço que o `textContent` colava junto.
+
+Três bugs, mesma raiz: **o código assumia raiz, mas o ambiente entregava subpath**.
+
+## Service Worker: paths relativos ao scope
+
+O `sw.js` precacheava assets com paths absolutos a partir da raiz:
+
+```javascript
+// ANTES: estoura 404 no staging /arachne/
+self.__WB_MANIFEST = [
+  { url: '/manifest.json', revision: '...' },
+  { url: '/favicon.svg', revision: '...' }
+];
+```
+
+A correção inverte a lógica: **paths relativos ao scope do SW**. Como o SW é registrado em `${import.meta.env.BASE_URL}sw.js`, o scope já é `/arachne/` no staging e `/` em produção. O precache passa a usar `./`:
+
+```javascript
+// DEPOIS: funciona no staging E na raiz
+self.__WB_MANIFEST = [
+  { url: './manifest.json', revision: '...' },
+  { url: './favicon.svg', revision: '...' }
+];
+```
+
+O registro do SW no `main.ts` já usava `BASE_URL` — o problema era só o conteúdo do manifest.
+
+## API route matching: `includes` no lugar de `startsWith`
+
+O SW interceptava requisições de API com:
+
+```javascript
+// ANTES: /arachne/api/mcp/catalog NÃO casa com startsWith('/api/')
+if (url.startsWith('/api/')) { /* cache strategy */ }
+```
+
+No staging, a rota real é `/arachne/api/*`. O `startsWith` falha, a resposta da API cai no cache default do SW (ou passa direto sem estratégia), e o comportamento fica inconsistente. A correção usa `includes`:
+
+```javascript
+// DEPOIS: casa /api/ EM QUALQUER POSIÇÃO
+if (url.includes('/api/')) { /* cache strategy */ }
+```
+
+Isso cobre raiz (`/api/`), staging (`/arachne/api/`), e qualquer mount futuro sem mudar o código.
+
+## apiUrl(): helper centralizado + retry 3x
+
+O `McpToolsPage.vue` (página pública do catálogo MCP) construía URLs na mão e falhava com 502 pontual quando o backend ainda não estava pronto no staging. Extraí um helper em `ui/src/lib/api.ts`:
+
+```typescript
+// ui/src/lib/api.ts
+export const BASE_URL = import.meta.env.BASE_URL.replace(/\/$/, '');
+
+export function apiUrl(path: string): string {
+  return `${BASE_URL}${path.startsWith('/') ? path : `/${path}`}`;
+}
+```
+
+E o `loadCatalog()` ganhou retry exponencial simples (3 tentativas, 400ms cada = ~1,2s total):
+
+```typescript
+async function loadCatalog() {
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    try {
+      const res = await fetch(apiUrl('/api/mcp/catalog'));
+      if (res.ok) return await res.json();
+    } catch { /* ignora e tenta de novo */ }
+    if (attempt < 3) await new Promise(r => setTimeout(r, 400));
+  }
+  markStale();
+}
+```
+
+Três testes cobrem: prefixo correto, fallback honesto quando `BASE_URL` vazio, e retry em 502 pontual.
+
+## Acessibilidade: o espaço que o leitor não ignora
+
+No `LandingPage.vue`, o `<h1>` tinha:
+
+```html
+<h1>Arachne<br>em dados</h1>
+```
+
+O `textContent` lido por leitor de tela virava "emdados" — sem espaço entre o `<br>` e o texto seguinte. A correção é trivial mas invisível no visual:
+
+```html
+<h1>Arachne<br> em dados</h1>
+```
+
+Um espaço antes do "em" resolve. Quatro novos testes em `serviceWorkerBase.spec.ts` cobrem o SW base-aware, e o probe `ui/scripts/probe-staging-dom.mjs` valida o DOM renderizado no staging real.
+
+## O que muda
+
+Agora o staging é **ambiente de validação real**, não "deploy que funciona na raiz". Qualquer mount path (`/arachne/`, `/app/`, `/v2/`) funciona sem alteração de código. O SW respeita o scope, a API monta URLs corretas, e o retry absorve a latência de cold-start do backend de staging.
+
+A lição: **testar só na raiz esconde uma classe inteira de bugs de mount path**. O staging existe pra isso — e o console do navegador não mente.
+
+## Próximo passo
+
+- Estender o probe de staging para validar PWA installability (manifest, icons, SW register)
+- Adicionar teste de regressão para o `apiUrl()` com mount paths variados
+- Documentar o padrão "relative to scope" no guia de contribuição do Arachne
+
+<Terminal
+  lines={[
+    { cmd: 'git log --oneline -1 a5c94e62', output: 'fix(ui): service worker base-aware + espaco no h1 do hero (staging /arachne/)' },
+    { cmd: 'git log --oneline -1 86ee41f7', output: 'fix(ui): apiUrl() em lib/api.ts + prefixo + retry 3x no catálogo público' },
+    { cmd: 'pnpm vitest --run ui/src/__tests__/serviceWorkerBase.spec.ts', output: 'Tests  4 passed (4)' },
+    { cmd: 'node ui/scripts/probe-staging-dom.mjs', output: 'Staging DOM: SW registered, 0 console errors, h1 textContent OK' },
+  ]}
+/>
