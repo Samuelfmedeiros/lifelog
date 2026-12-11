@@ -67,7 +67,7 @@ MOTIF_SCENE = {
     "fluxo":    "a chain of clean connected stages carrying a signal forward, one stage visibly changing or disengaging",
     "pulso":    "a steady time-series line against a threshold, with a marker placed on the healthy part of the line",
     "rede":     "a connected network of nodes, some paths bright and active, others dim or absent",
-    "camadas":  "stacked layers of a polished surface, with a signal crossing them or narrowing through a tight funnel",
+    "camadas":  "three thin translucent layers floating apart with wide bright gaps between them, light passing through each layer and catching a soft glow, flat cream background, vast empty space",
     "orbita":   "an abstract arrangement of orbiting shapes, balanced and luminous",
 }
 MOTIF_DESC = {
