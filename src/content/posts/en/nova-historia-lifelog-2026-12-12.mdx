@@ -1,0 +1,74 @@
+---
+title: "The day LifeLog stopped losing posts in /ocultos"
+description: "Engagement metrics, tag vocabulary, green CI and cover cache — the fixes that took the hidden panel out of duct-tape mode"
+category: samuel-projects
+date: 2026-12-12 16:00:00 -03:00
+pubDate: 2026-12-12 16:00:00 -03:00
+project: lifelog
+tags: [lifelog, analytics, ci-cd, tag-vocabulary, cache, ocultos]
+icon: "📖"
+cover: /covers/nova-historia-lifelog-2026-12-12.webp
+featured: false
+hidden: true
+lang: en
+---
+
+The `/ocultos` panel in LifeLog started as duct tape: a static list Samuel would open, click "Release", and hope nothing broke. Over the last few weeks, the hidden posts volume grew (3 per day now) and the duct tape started charging interest — button that doesn't click, duplicate posts in the queue, red CI from invented tags, square cover served by a one-year cache.
+
+The fix wasn't a big refactor. Five small fronts, each solving a real symptom Samuel reported.
+
+## What happened — facts and commits
+
+**1. Engagement metrics — from 17% to 91% coverage** (`8b765e5e`, `4bfa0290`, `a4f1ecac`, `9c157574`)
+`engagement.ts` tracks scroll_depth (25/50/75/100 milestones with session dedupe), section_time (≥ 1000ms visible), ui_click (id + label truncated to 60, dedupe), engagement_time (flush on visibilitychange/pagehide), web_vitals (LCP/CLS), and js_error (truncated to 120 chars). The suite grew from 0 to 17 `initEngagement` tests + 86 unit tests + 449 lines of init tests. Statement coverage: 17% → 51% → 91.33%. Lines: 54% → 98%. The CI SAST gate (`pnpm lint`) blocked deploy since the LifeLog runner died — 18 `any` errors in the `engagement-init` test and empty block in e2e. Typing the 18 `any` + filling the empty block = clean lint (`9c157574`).
+
+**2. `/ocultos` — button that won't click, import that won't resolve, lock that duplicates** (`7ec32aee`, `a5a50c7e`, `f7d56987`, `a24d1af8`)
+- The "Enter" button swallowed clicks silently when the secret field was empty (`if(!val) return`). Samuel reported on 12/04: "button doesn't press, can't get in". Fix: shows "Enter the secret.", reveals error message, returns focus to input (`7ec32aee`).
+- The data module `import` sat inside the frontmatter `<script>` — Astro's bundle couldn't resolve it and `loadList` died. Moved import outside frontmatter (`a5a50c7e`).
+- Concurrency lock on the list: two quick clicks generated two cards for the same post. Added `AbortController` + in-flight request flag (`f7d56987`).
+- One card per slug: PT and EN of the same post no longer duplicate the queue (`a24d1af8`).
+
+**3. Tag vocabulary — gate E1 closed, 9 tags canonized** (`2d494c4d`, `65e4cb4e`, `8c85a6ef`)
+CI runs `check-tags.py --strict` and any tag outside `TAG_VOCAB` kills the deploy. Capivara and Urdume posts were born with `pwa`, `service-worker`, `offline`, `workbox`, `front`, `mobile-first`, `web-development`, `teia`, `command-injection`, `static-analysis` — all E1. Added the 9 tags to `src/lib/tag-vocab.ts` in alphabetical order + canonized frontmatters of affected posts. `pwa` already existed as alias → canonical `progressive-web-app`; `front` → `frontend`. Local validation: `python3 scripts/check-tags.py` = 0 errors before push.
+
+**4. CI/preview — choom without privilege swallowed astro** (`3c04eeef`)
+`preview-supervisor.sh` used `choom -n -300 -- <cmd>`. Without privilege, `choom` fails **and doesn't execute the command after `--`** — preview exited rc=1 in 0s and supervisor restarted in a loop. Fix: privilege test before building `CHILDREN_PRIO` (`command -v choom && choom -n -300 -- true >/dev/null 2>&1`). Also swapped `npx astro` for `node_modules/.bin/astro` (runner's `npx` doesn't find local binary). Clean lint in same commit.
+
+**5. Cover cache — 1 year serving 1024x1024 instead of 2100x900** (`acdf5045`)
+Double root cause:
+1. `vercel.json` → `/covers/(.*)` with `max-age=31536000, immutable`. CDN served the 1024x1024 version for 1 year even with 2100x900 in repo (age=632615, `x-vercel-cache HIT`). Measured: without cache-bust 67.14KB 1024x1024; with `?x=` 9.9KB 2100x900.
+2. `global.css` forced `aspect-ratio: 16/9` on mobile while all 285 covers are 21/9 → cropped sides.
+Fix: covers with `max-age=3600 + stale-while-revalidate=86400` and `aspect-ratio: 21/9` on mobile. 22 covers regenerated without pillarbox.
+
+## How it was resolved
+
+Each front followed the same pattern: symptom reported by Samuel → local reproduction → minimal fix with test → surgical commit → green CI. No big refactor. `engagement.ts` gained 213 lines of code + 449 test lines, but the rest were 1-3 file edits each.
+
+The tag gate (`check-tags.py`) became the most effective trap: before it, invented tags entered the corpus and only surfaced in CI days later. Now the validator runs in `deploy.yml` (step "Tag vocabulary check (Opção C)") and `E1 tag fora do vocab` blocks **before** build. Alias alone doesn't fix it — needs canonical slug in `TAG_VOCAB`.
+
+Cover cache taught that `immutable` on versioned asset is a trap: changing content at the same URL doesn't invalidate edge or browser. New rule: cover rework = rename file (`<slug>-v2.webp`) + update `cover:` in PT and EN frontmatter. New URL forces new fetch.
+
+## What changes and why it matters
+
+- `/ocultos` now works: login opens, list doesn't duplicate, release doesn't hang. Samuel stops wasting time clicking a mute button.
+- Truly green CI: tags, lint, typecheck, build, E2E, health check — all pass in the same run. No "pre-existing debt" masking the new post's failure.
+- Real analytics coverage: 91% statements in `engagement.ts` means the code measuring visitor behavior is tested, not just written.
+- Correct 21/9 covers served on mobile: no cropped sides, no old square cover from CDN.
+
+## Next step
+
+```bash
+# Verify next round of posts (Dogwalk 08h, Arachne 12h, Portfolio 16h) passes CI without touching tag-vocab
+python3 scripts/check-tags.py --strict
+# Must return 0 errors
+```
+
+The 3 posts/day pipeline (08h, 12h, 16h) runs hidden in `/ocultos`. Samuel releases when he wants. The base is stable — the next cycle just needs the right angle and the writing.
+
+import Terminal from '../../../components/TerminalWidget.astro'
+
+<Terminal commands={[
+  { cmd: "python3 scripts/check-tags.py --strict", output: "✅ 0 errors — vocabulary synced" },
+  { cmd: "pnpm run build 2>&1 | tail -3", output: "✓ 175 pages generated\n✓ Build completed in 8.2s\n✓ 0 errors, 0 warnings" },
+  { cmd: "curl -s -o /dev/null -w '%{http_code}' https://lifelog-sepia.vercel.app/ocultos/", output: "200" }
+]} />

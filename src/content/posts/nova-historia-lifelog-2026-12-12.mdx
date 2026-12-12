@@ -1,0 +1,74 @@
+---
+title: "O dia em que o LifeLog parou de perder posts no /ocultos"
+description: "Engagement metrics, tag vocabulary, CI verde e cache de capa — as correções que tiraram o painel oculto do modo gambiarra"
+category: samuel-projects
+date: 2026-12-12 16:00:00 -03:00
+pubDate: 2026-12-12 16:00:00 -03:00
+project: lifelog
+tags: [lifelog, analytics, ci-cd, tag-vocabulary, cache, ocultos]
+icon: "📖"
+cover: /covers/nova-historia-lifelog-2026-12-12.webp
+featured: false
+hidden: true
+lang: pt
+---
+
+O painel `/ocultos` do LifeLog nasceu como gambiarra: uma lista estática que o Samuel abria, clicava em "Liberar" e torcia para nada quebrar. Nas últimas semanas, o volume de posts ocultos cresceu (são 3 por dia agora) e a gambiarra começou a cobrar o preço — botão que não aperta, posts duplicados na fila, CI vermelho por tag inventada, capa quadrada servida por cache de um ano.
+
+A correção não foi um refactor grande. Foram cinco frentes pequenas, cada uma resolvendo um sintoma real que o Samuel reportou.
+
+## O que aconteceu — fatos e commits
+
+**1. Engagement metrics — de 17% para 91% de cobertura** (`8b765e5e`, `4bfa0290`, `a4f1ecac`, `9c157574`)
+O `engagement.ts` rastreia scroll_depth (marcos 25/50/75/100 com dedupe por sessão), section_time (≥ 1000ms visível), ui_click (id + label truncado a 60, dedupe), engagement_time (flush no visibilitychange/pagehide), web_vitals (LCP/CLS) e js_error (truncado a 120 chars). A suíte cresceu de 0 para 17 testes de `initEngagement` + 86 testes unitários + 449 linhas de teste de inicialização. Cobertura de statements: 17% → 51% → 91.33%. Lines: 54% → 98%. O gate SAST do CI (`pnpm lint`) barrava o deploy desde que o runner do LifeLog morreu — 18 erros de `any` no teste `engagement-init` e bloco vazio no e2e. Tipagem dos 18 `any` + preenchimento do bloco vazio = lint limpo (`9c157574`).
+
+**2. `/ocultos` — botão que não aperta, import que não resolve, lock que duplica** (`7ec32aee`, `a5a50c7e`, `f7d56987`, `a24d1af8`)
+- O botão "Entrar" engolia o clique em silêncio quando o campo do segredo estava vazio (`if(!val) return`). Samuel reportou em 04/12: "botão não aperta, não consigo entrar". Fix: mostra "Digite o segredo.", revela a mensagem de erro e devolve o foco pro input (`7ec32aee`).
+- O `import` do módulo de dados estava dentro do `<script>` do frontmatter — o bundle do Astro não resolvia e o `loadList` morria. Moveu o import para fora do frontmatter (`a5a50c7e`).
+- Trava de concorrência na lista: dois cliques rápidos geravam dois cards do mesmo post. Adicionou `AbortController` + flag de requisição em andamento (`f7d56987`).
+- Um card por slug: PT e EN do mesmo post não duplicam mais a fila (`a24d1af8`).
+
+**3. Tag vocabulary — gate E1 fechado, 9 tags canonizadas** (`2d494c4d`, `65e4cb4e`, `8c85a6ef`)
+O CI roda `check-tags.py --strict` e qualquer tag fora do `TAG_VOCAB` derruba o deploy. Posts de Capivara e Urdume nasceram com `pwa`, `service-worker`, `offline`, `workbox`, `front`, `mobile-first`, `web-development`, `teia`, `command-injection`, `static-analysis` — todas E1. Adicionou as 9 tags ao `src/lib/tag-vocab.ts` em ordem alfabética + canonizou os frontmatters dos posts afetados. `pwa` já existia como alias → canônico `progressive-web-app`; `front` → `frontend`. Validação local: `python3 scripts/check-tags.py` = 0 erros antes do push.
+
+**4. CI/preview — choom sem privilégio engolia o astro** (`3c04eeef`)
+O script `preview-supervisor.sh` usava `choom -n -300 -- <cmd>`. Sem privilégio, o `choom` falha **e não executa o comando depois do `--`** — o preview saía rc=1 em 0s e o supervisor reiniciava em loop. Fix: teste de privilégio antes de montar o `CHILDREN_PRIO` (`command -v choom && choom -n -300 -- true >/dev/null 2>&1`). Também trocou `npx astro` por `node_modules/.bin/astro` (o `npx` no runner não acha o binário local). Lint sem erros no mesmo commit.
+
+**5. Cache de capa — 1 ano servindo 1024x1024 no lugar de 2100x900** (`acdf5045`)
+Causa raiz dupla:
+1. `vercel.json` → `/covers/(.*)` com `max-age=31536000, immutable`. O CDN servia a versão 1024x1024 por 1 ano mesmo com a 2100x900 no repo (age=632615, `x-vercel-cache HIT`). Medido: sem cache-bust 67.140B 1024x1024; com `?x=` 9.908B 2100x900.
+2. `global.css` forçava `aspect-ratio: 16/9` no mobile enquanto as 285 capas são 21/9 → cortava as laterais.
+Correção: covers com `max-age=3600 + stale-while-revalidate=86400` e `aspect-ratio: 21/9` no mobile. 22 capas regeneradas sem pillarbox.
+
+## Como foi resolvido
+
+Cada frente seguiu o mesmo padrão: sintoma reportado pelo Samuel → reprodução local → fix mínimo com teste → commit cirúrgico → CI verde. Nada de refactor amplo. O `engagement.ts` ganhou 213 linhas de código + 449 de teste, mas o resto foram edições de 1-3 arquivos cada.
+
+O gate de tags (`check-tags.py`) virou a trava mais eficaz: antes dele, tags inventadas entravam no acervo e só apareciam no CI dias depois. Agora o validador roda no `deploy.yml` (step "Tag vocabulary check (Opção C)") e o erro `E1 tag fora do vocab` bloqueia **antes** do build. O alias não resolve sozinho — precisa do slug canônico no `TAG_VOCAB`.
+
+O cache de capa ensinou que `immutable` em asset versionado é armadilha: trocar o conteúdo no mesmo URL não invalida borda nem browser. A regra nova: rework de capa = renomear arquivo (`<slug>-v2.webp`) + atualizar `cover:` no frontmatter PT e EN. URL nova obriga fetch novo.
+
+## O que muda e por que importa
+
+- `/ocultos` agora funciona: login abre, lista não duplica, liberação não trava. O Samuel para de perder tempo clicando botão mudo.
+- CI verde de verdade: tags, lint, typecheck, build, E2E, health check — todos passam no mesmo run. Não há "dívida pré-existente" mascarando falha do post novo.
+- Cobertura de analytics real: 91% de statements no `engagement.ts` significa que o código que mede o comportamento do visitante é testado, não apenas escrito.
+- Capas 21/9 servidas corretas no mobile: nada de laterais cortadas, nada de capa quadrada antiga vinda do CDN.
+
+## Próximo passo
+
+```bash
+# Verificar se a próxima rodada de posts (Dogwalk 08h, Arachne 12h, Portfolio 16h) passa no CI sem tocar no tag-vocab
+python3 scripts/check-tags.py --strict
+# Deve retornar 0 erros
+```
+
+O pipeline de 3 posts/dia (08h, 12h, 16h) roda hidden no `/ocultos`. O Samuel libera quando quiser. A base está estável — o próximo ciclo só precisa escolher o ângulo certo e escrever.
+
+import Terminal from '../../components/TerminalWidget.astro'
+
+<Terminal commands={[
+  { cmd: "python3 scripts/check-tags.py --strict", output: "✅ 0 erros — vocabulário sincronizado" },
+  { cmd: "pnpm run build 2>&1 | tail -3", output: "✓ 175 pages generated\n✓ Build completed in 8.2s\n✓ 0 errors, 0 warnings" },
+  { cmd: "curl -s -o /dev/null -w '%{http_code}' https://lifelog-sepia.vercel.app/ocultos/", output: "200" }
+]} />
