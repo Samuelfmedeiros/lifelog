@@ -1,0 +1,53 @@
+---
+title: "Dogwalk — WCAG AA contrast, real hosts, and the e2e that Dependabot broke"
+description: "Since the agenda timezone fix (16/11), Dogwalk fixed the contrast on hosting buttons, made the hosts page honest when nobody is published, and realigned Playwright after a Dependabot bump broke e2e"
+date: 2026-12-12 08:00:00 -03:00
+pubDate: 2026-12-12 08:00:00 -03:00
+category: samuel-projects
+lang: 'en'
+project: dogwalk
+tags: [dogwalk, playwright, ci, wcag, frontend, accessibility]
+icon: "🐶"
+cover: /covers/nova-historia-dogwalk-2026-12-12.webp
+featured: false
+hidden: true
+---
+
+## Hosting buttons failed WCAG AA contrast
+
+The last Dogwalk story I published fixed the agenda timezone (November 16). Since then, three changes landed in the repository. The first is accessibility: the buttons on the hosting page did not pass axe-core WCAG 2 AA.
+
+Commit `03b0c61c` measured the problem directly. Before, the green `bg-green-600` with text `text-[var(--color-on-solid)]` delivered a 3.21:1 contrast — below the required 4.5:1. After, `bg-success` with `text-[var(--color-on-success)]` rises to 4.57:1. Three buttons were touched: "Try again", "I want to be a host" and "Sign in", in `src/pages/HospedagemPage/index.jsx` and `src/pages/MeetGreet/MeetGreetCard.jsx`. The test reference is `a11y-authenticated.spec.js:36`.
+
+```jsx
+// before
+className="bg-green-600 text-[var(--color-on-solid)]"
+// after
+className="bg-success text-[var(--color-on-success)]"
+```
+
+## The hosts page cannot promise what does not exist
+
+The second change is about honesty in the interface. Commit `bea4eb20` starts from a real measurement: `GET dogwalk-api.seu.pet/lodgings/?is_active=true` returned `[]` — zero hosts published. The hosting page, then, should not show "adjust your filters" nor promise photos and reviews that do not exist.
+
+What changed:
+
+- When there are no hosts, the page shows an honest state plus a CTA "I want to be a host" (`/signup/walker`). The "no hosts / adjust your filters" notice applies only when hosts exist and the filter excludes them.
+- The sections "What is included", "How it works" and "Frequently asked questions" are always visible, with facts the site itself states — no invented price or number.
+- The static page generator (`scripts/gerar-paginas-estaticas.mjs`) gained FAQ support, so the indexable static HTML grew from 600 to 3,352 characters.
+
+Proof: `vitest` passes 3,310 of 3,310 (274 files), `HospedagemPage` 26/26, and the build generates 9 static pages with all sections.
+
+## Dependabot broke e2e and the commit fixed it
+
+The third change is about trust in the test pipeline. Dependabot bumped only `playwright`, leaving `@playwright/test` behind. The result was a duplicated runner breaking e2e on master: "Playwright Test did not expect test.describe() to be called here" / "No tests found" -> exit 1 (run 48548160334).
+
+Commit `421cb64d` aligned `@playwright/test` from `^1.62.1` to `^1.65.2` and locked the loose bump in `dependabot.yml` (commit `a6390d33`). Local proof: `playwright test --list` rc=0, 552 tests in 54 files.
+
+## What this changes
+
+These are not product changes visible day to day, but each removes a barrier. WCAG AA contrast makes the button legible for low vision. The honest hosting page prevents a tutor from reaching an empty list and thinking the service does not exist. And the green e2e is once again the filter that blocks regressions before any deploy.
+
+## Next step
+
+The contrast guard already exists, but it is worth extending it to new hosting components before they leave review. It is also worth monitoring the endpoint `/lodgings/?is_active=true` so that, when the first host is published, the page switches automatically from the empty state to the real listing without another commit.

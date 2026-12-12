@@ -1,0 +1,53 @@
+---
+title: "Dogwalk — contraste WCAG AA, anfitriões reais e o e2e que o Dependabot quebrou"
+description: "Desde a correção de fuso da agenda (16/11), o Dogwalk consertou o contraste dos botões de hospedagem, tornou a página de anfitriões honesta quando não há ninguém publicado e realinhou o Playwright depois de um bump do Dependabot quebrar o e2e"
+date: 2026-12-12 08:00:00 -03:00
+pubDate: 2026-12-12 08:00:00 -03:00
+category: samuel-projects
+lang: 'pt'
+project: dogwalk
+tags: [dogwalk, playwright, ci, wcag, frontend, accessibility]
+icon: "🐶"
+cover: /covers/nova-historia-dogwalk-2026-12-12.webp
+featured: false
+hidden: true
+---
+
+## Os botões de hospedagem falhavam no contraste
+
+A última história do Dogwalk que publiquei corrigiu o fuso da agenda (16 de novembro). Desde então, três mudanças chegaram ao repositório. Este é o primeiro post do Dogwalk desde que o catch-up de novembro encerrou e o blog passou para a grade cíclica. A primeira mudança é de acessibilidade: os botões da página de hospedagem não passavam no axe-core WCAG 2 AA.
+
+O commit `03b0c61c` mediu o problema direto. Antes, o verde `bg-green-600` com texto em `text-[var(--color-on-solid)]` entregava contraste de 3.21:1 — abaixo do exigido 4.5:1. Depois, `bg-success` com `text-[var(--color-on-success)]` sobe para 4.57:1. Foram três botões: "Tentar novamente", "Quero ser anfitrião" e "Entrar", em `src/pages/HospedagemPage/index.jsx` e `src/pages/MeetGreet/MeetGreetCard.jsx`. A referência de teste fica em `a11y-authenticated.spec.js:36`.
+
+```jsx
+// antes
+className="bg-green-600 text-[var(--color-on-solid)]"
+// depois
+className="bg-success text-[var(--color-on-success)]"
+```
+
+## A página de anfitriões não pode prometer o que não existe
+
+A segunda mudança é de honestidade na interface. O commit `bea4eb20` parte de uma medida real: `GET dogwalk-api.seu.pet/lodgings/?is_active=true` retornou `[]` — zero anfitriões publicados. A página de hospedagem, então, não deve mostrar "ajuste os filtros" nem prometer fotos e avaliações que não existem.
+
+O que mudou:
+
+- Quando não há nenhum anfitrião, a página mostra um estado honesto mais um CTA "Quero ser anfitrião" (`/signup/walker`). O aviso "nenhum anfitrião / ajuste os filtros" vale só quando existem anfitriões e o filtro os exclui.
+- As seções "O que está incluído", "Como funciona" e "Dúvidas frequentes" ficam sempre visíveis, com fatos que o próprio site já afirma — nenhum preço nem número inventado.
+- O gerador de páginas estáticas (`scripts/gerar-paginas-estaticas.mjs`) ganhou suporte a FAQ, então o HTML estático indexável saltou de 600 para 3.352 caracteres.
+
+Prova: `vitest` passa 3.310 de 3.310 (274 arquivos), `HospedagemPage` 26/26, e o build gera 9 páginas estáticas com todas as seções.
+
+## O Dependabot quebrou o e2e e o commit consertou
+
+A terceira mudança é de confiança no pipeline de testes. O Dependabot bumpou apenas o `playwright`, deixando o `@playwright/test` para trás. O resultado foi o runner duplicado quebrando o e2e no master: "Playwright Test did not expect test.describe() to be called here" / "No tests found" -> exit 1 (run 48548160334).
+
+O commit `421cb64d` alinhou `@playwright/test` de `^1.62.1` para `^1.65.2` e travou o bump solto no `dependabot.yml` (commit `a6390d33`). O `dependabot.yml` agora agrupa `playwright` e `@playwright/test` na mesma revisão, então um bump de um não arrasta o outro sem o par. O `pnpm-lock.yaml` reflete o par alinhado. Prova local: `playwright test --list` rc=0, 552 testes em 54 arquivos.
+
+## O que isso muda
+
+Não são mudanças de produto visíveis no dia a dia, mas cada uma remove uma barreira. O contraste AA faz o botão ser legível para quem tem baixa visão. A página de hospedagem honesta evita que um tutor chegue a uma lista vazia pensando que o serviço não existe. E o e2e verde volta a ser o filtro que barra regressões antes de qualquer deploy. Juntos, eles tornam o Dogwalk mais confiável para o tutor que navega e para quem mantém o código.
+
+## Próximo passo
+
+O guarda de contraste já existe, mas vale estendê-lo para os componentes novos de hospedagem antes de saírem do review. Também vale monitorar o endpoint `/lodgings/?is_active=true` para que, quando o primeiro anfitrião for publicado, a página mude automaticamente do estado vazio para a listagem real sem precisar de outro commit.
