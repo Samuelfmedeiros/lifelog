@@ -1,0 +1,101 @@
+---
+title: "The binding that broke CI — Python 3.14, missing symbol, and the build that fixed it"
+description: "The TatuEngine test job failed at collection: CUDA binding built for Python 3.11 running on 3.14. The error wasn't a regression — it was environment. The fix: native 3.14 build + honest importorskip for optional deps."
+category: samuel-projects
+date: 2026-12-12 12:00:00 -03:00
+pubDate: 2026-12-12 12:00:00 -03:00
+project: tatuengine
+tags: ["tatuengine", "ci-cd", "python", "binding", "cuda", "debugging"]
+icon: "🌊"
+cover: /covers/tatuengine-o-binding-que-travou-o-ci.webp
+featured: false
+hidden: true
+lang: en
+---
+
+The TatuEngine CI stopped running. It wasn't a code regression — the `test` job failed during **test collection**, before any `assert`. Six identical import errors:
+
+```
+undefined symbol: _PyThreadState_UncheckedGet
+```
+
+The symbol disappeared in Python 3.14. The committed `tatubind.so` in `tests/python/` was built for Python 3.11. The GitHub Actions runner upgraded to 3.14 and the binding wouldn't load.
+
+## What happened
+
+TatuEngine has a C++/CUDA binding (`tatubind.so`) that exposes `MotorCPU`, `MambaEngine`, and the experts path (ECTXv1) to Python. The binary was committed to the repo — debatable practice, but necessary for CI to run without compiling CUDA in the cloud.
+
+When the GitHub runner updated the default Python from 3.11 to 3.14, the ABI changed. `_PyThreadState_UncheckedGet` is a CPython internal; gone in 3.14. `dlopen` failed on import and the entire suite failed to collect.
+
+```
+BEFORE: 6 collection errors (entire suite wouldn't run)
+```
+
+It wasn't an engine bug. It was an **environment mismatch**.
+
+## The fix in two parts
+
+### 1. Native build for the runner's Python
+
+The 3.14 build already existed at `build/tatubind.cpython-314-x86_64-linux-gnu.so` — nobody had copied it to the versioned location. Commit `5300374` did that:
+
+```bash
+# Preserve 3.11 build for local venv
+cp tests/python/tatubind.so tests/python/tatubind.so.bak-311-20261204
+cp build/tatubind.cpython-314-x86_64-linux-gnu.so tests/python/tatubind.so
+```
+
+The 3.14 binary loads cleanly on the runner. The 3.11 build stays available as backup for local venv runs.
+
+### 2. `importorskip` for optional dependencies
+
+Second cause: test modules imported `torch` and `pyarrow` at module level. Environment without those deps → **collection** error, not test failure.
+
+Fix applied to 10 test modules + 4 scripts + `scripts/toolfirst_hibrido.py`:
+
+```python
+# Before (breaks collection if torch missing)
+import torch
+
+# After (honest skip)
+pytest.importorskip("torch")
+```
+
+In `tatu/v0_semantic_link.py`, explanatory `ModuleNotFoundError` for manual runs without deps.
+
+## Result
+
+```
+AFTER: 1500 passed, 28 skipped
+```
+
+The 28 skipped are optional deps missing (torch/pyarrow) + GPU VRAM on runner — environmental, not regressions.
+
+Regression on the main suite (venv 3.11, with torch): **1639 passed, 3 skipped, rc=0, in 445 s**. `experts-lint`: All checks passed.
+
+## What this changes
+
+- CI green again without touching a line of engine logic
+- Versioned binding now matches runner's Python
+- Optional deps don't break collection — honest skip is the pattern
+- Lesson: **never commit a binary without knowing which Python it was built for**. The versioned `tatubind.so` now has metadata in the backup name (`bak-311-20261204`).
+
+## Next step
+
+Document the dual-version binding build flow (3.11 local / 3.14 CI) in TatuEngine's AGENTS.md — today it only lives in the commit message. And evaluate moving the binding to a GitHub Actions artifact instead of versioning the binary.
+
+```bash
+# Check which Python the current binding serves
+python3 -c "import sys; print(sys.version_info[:2])"
+# (3, 14)
+
+# Test direct import on runner
+python3 -c "import sys; sys.path.insert(0, 'tests/python'); import tatubind; print('OK')"
+```
+
+```bash
+# Local build for 3.11 (Samuel's venv)
+cd /home/samuel/projetos/projetos/TatuEngine
+python3.11 -m pip install -e . --no-build-isolation
+cp build/tatubind.cpython-311-darwin.so tests/python/tatubind.so
+```
