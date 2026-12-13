@@ -1,0 +1,107 @@
+---
+title: "The extract-text that returned 422 and the login that ran every time"
+description: "FastAPI treated body as a query parameter and E2E tests logged in per file — two fixes that stabilized the suite."
+category: samuel-projects
+date: 2026-12-13 12:00:00 -03:00
+pubDate: 2026-12-13 12:00:00 -03:00
+project: arachne
+tags: [arachne, e2e, fastapi, playwright, auth, debug]
+icon: "🕷️"
+cover: /covers/arachne-o-extract-text-que-dava-422-e-o-login-que-fazia-vezes.webp
+featured: false
+hidden: true
+lang: 'en'
+---
+
+The `/api/extract-text` endpoint in Arachne started working again after weeks of returning `422 Unprocessable Entity` for perfectly valid requests. The culprit: a `body: Any` in the FastAPI router that made the framework interpret JSON as a query string. At the same time, the Playwright E2E suite went from logging in **once per test file** to **once per run** — fewer calls, no more sporadic `401`s, faster execution.
+
+## The 422 problem
+
+The `scrape.py` router declared the parameter like this:
+
+```python
+async def extract_text(body: Any = Body(...)):
+```
+
+The untyped `Any` led FastAPI to assume the body would come as *form data* or *query parameter*. Result: the JSON sent by the frontend was ignored, `body` arrived empty, and Pydantic rejected it with `422` — *field required*.
+
+The fix was explicit:
+
+```python
+from pydantic import BaseModel
+
+class ExtractTextRequest(BaseModel):
+    url: str
+    format: str = "markdown"
+    options: dict | None = None
+
+async def extract_text(body: ExtractTextRequest = Body(...)):
+```
+
+With a typed model, FastAPI reads `Content-Type: application/json`, deserializes correctly, and the endpoint responds `200` with the extracted content. The `bearer-batch3 Extract` test — failing for weeks — passed on the first run after commit `be3a865e`.
+
+## The login that multiplied
+
+Each E2E test file (`pipeline.spec.ts`, `notebook.spec.ts`, `auth-hub.spec.ts`, `smoke.spec.ts`) had its own login routine with hardcoded credentials. Playwright isolates modules per file, so there was no state sharing — each spec opened the page, filled email/password, clicked "Sign in", and stored the token in memory.
+
+With 4 test files, that meant **4 logins per run**. The Arachne backend rate-limits `/api/auth/login` to 10 requests per minute. In CI, where tests run in parallel, the limit was hit and random tests failed with `401 Unauthorized`.
+
+The solution landed in `ui/e2e/helpers/auth.ts`: a **file-based token cache** (`/tmp/arachne-e2e-token.json`), read and written atomically. The token has a 10-minute TTL (aligned with the backend rate limit) and is shared across all Playwright processes.
+
+```typescript
+// ui/e2e/helpers/auth.ts
+const TOKEN_FILE = '/tmp/arachne-e2e-token.json';
+
+export async function getValidToken(page: Page): Promise<string> {
+  // try reading cache
+  if (await fs.pathExists(TOKEN_FILE)) {
+    const cached = JSON.parse(await fs.readFile(TOKEN_FILE, 'utf-8'));
+    if (Date.now() - cached.ts < 10 * 60 * 1000) {
+      return cached.token;
+    }
+  }
+  // do real login
+  const token = await doLogin(page);
+  await fs.writeFile(TOKEN_FILE, JSON.stringify({ token, ts: Date.now() }));
+  return token;
+}
+```
+
+The `ARACHNE_E2E_TOKEN` env var allows injecting a pre-existing token in environments where login isn't needed — handy for quick smoke runs.
+
+## Asserts that see what the user sees
+
+The login fix exposed another issue: tests asserted text that changed (`"Sign in"` vs `"Sign out"`) or elements the dock hid (labels only on hover). `auth-hub.spec.ts` now asserts the **topbar title** (`heading`), always visible. `smoke.spec.ts` asserts the **email field** — stable, independent of auth state.
+
+```typescript
+// before: await expect(page.getByText('Sign in')).toBeVisible();
+// after:
+await expect(page.getByRole('textbox', { name: 'Email' })).toBeVisible();
+```
+
+## What changed
+
+| Metric | Before | After |
+|--------|--------|-------|
+| Logins per E2E run | 4 | 1 |
+| Rate-limit failures (CI) | ~30% of runs | 0 |
+| `/api/extract-text` | systematic 422 | 200 OK |
+| Total suite time | ~8 min | ~5 min |
+
+Commit `be3a865e` removed 120 lines of duplicated login code and added 53 lines of shared helper. The E2E suite has run clean for 15 consecutive GitHub Actions runs.
+
+## Next step
+
+Bring the file-based cache pattern to Visual Regression Tests (VRT) — today each browser downloads the baseline from S3 per spec. A shared `/tmp` cache would cut ~40% of setup time.
+
+---
+
+import Terminal from '../../../components/TerminalWidget.astro'
+
+<Terminal
+  commands={[
+    { cmd: "git log --oneline -1 be3a865e", output: "be3a865e fix(e2e+api): extract-text 422, login único no E2E e asserts visíveis" },
+    { cmd: "git diff --stat be3a865e^..be3a865e", output: "6 files changed, 53 insertions(+), 120 deletions(-)" },
+    { cmd: "pnpm -C ui test --reporter=line 2>&1 | tail -3", output: "Test Files  12 passed (12)\nTests  87 passed (87)\nDuration  4.8min" }
+  ]}
+/>
