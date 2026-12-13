@@ -1,0 +1,96 @@
+---
+title: "Deterministic contrast: how WCAG tokens killed guesswork in a11y tests"
+description: "The Portifolio AA contrast campaign revealed that toBeDefined doesn't count as a real assert, and the critic demanded verifiable expects. Deterministic tokens + VRT = zero visual regression."
+date: 2026-12-13 08:00:00 -03:00
+pubDate: 2026-12-13 08:00:00 -03:00
+project: descobertas
+tags: [descobertas, a11y, wcag, contrast, testing, tokens, portifolio]
+lang: 'en'
+hidden: true
+cover: /covers/descobertas-contraste-deterministico-wcag-tokens.webp
+featured: false
+---
+
+Monday, December 8th. The Portifolio CI was green, but the projects page had gray text on gray background that nobody could read. Actual contrast was 3.2:1 — AA failure. The test passed because `expect(contrast).toBeDefined()` only checks if the variable exists, not whether the number hits 4.5:1.
+
+That was the trigger for the contrast campaign that ran Dec 8–11, spanning 12 commits and 4 VRT baseline regenerations. The core lesson: **a contrast test without a numeric expect is theater**. The Roger critic (campaign `portifolio`) rejected tests that only called `toBeDefined` and demanded `expect(ratio).toBeGreaterThanOrEqual(4.5)` in every case.
+
+## What happened — real commits and numbers
+
+| Commit | What it did | Metric |
+|--------|-------------|--------|
+| 3251ece | Initial fix: contrast for 'Data' tag and 'NÍVEL' label on cards | — |
+| 81a7378 | Increases font-size and weight of NÍVEL label and proficiency pills | dark 10.91:1 / light 6.69:1 |
+| 1a12b33 | Exports `getProjectData` and `GamesWithData` for testability | — |
+| c22c0ba | Adds WCAG contrast unit tests for proficiency, NÍVEL label, Data tag | 3 tests with numeric expects |
+| 307985f | **Milestone 13**: real asserts — critic required `>=1 real expect per test` | heuristic heldout now returns `[]` |
+| 637b0ab | `--accent-readable` AA tests: skill category badge | dark 10.91:1 / light 6.69:1 |
+| 4e65ecb | AA contrast in proficiency colors (light) + navbar logo | — |
+| ce11f49 | Exports helpers for tests | — |
+| c848127 | **Campaign merge**: full AA a11y contrast + deterministic WCAG tokens | 10 files in `arquivo_citado` gate |
+| 6d169b0 | Regenerates 4 VRT baselines after UI fixes | home/projetos 7986→8001px |
+
+The `--accent-readable` token was born here: instead of hardcoded `#fff` or `var(--color-text)`, every element needing AA contrast gets a calculated token. Result: **dark 10.91:1, light 6.69:1** — both above the 4.5:1 AA floor, with margin.
+
+## The discovery: `toBeDefined` is not an assert
+
+The original test in `src/components/__tests__/contrast.test.ts` looked like:
+
+```ts
+it('proficiency contrast meets AA', () => {
+  const ratio = calculateContrast(theme.proficiency, theme.background)
+  expect(ratio).toBeDefined() // ❌ passes with 0.1:1
+})
+```
+
+The critic (Round 3 of the Roger campaign, commit `307985f`) flagged: **heuristic heldout now returns `[]`** — meaning the test had zero real expects. The fix:
+
+```ts
+it('proficiency contrast meets AA in dark', () => {
+  const ratio = calculateContrast(tokens.dark.proficiency, tokens.dark.background)
+  expect(ratio).toBeGreaterThanOrEqual(4.5) // ✅ 10.91 passes
+})
+
+it('proficiency contrast meets AA in light', () => {
+  const ratio = calculateContrast(tokens.light.proficiency, tokens.light.background)
+  expect(ratio).toBeGreaterThanOrEqual(4.5) // ✅ 6.69 passes
+})
+```
+
+The rule was baked into the `arquivo_citado` gate (commit `f6a60fe`): **every contrast test needs a numeric expect**. `toBeDefined`, `toBeTruthy`, `toBeDefined` don't count.
+
+## Deterministic tokens: end of guesswork
+
+Before: each component picked colors by hand. `className="text-gray-400"` on one card, `text-gray-500` on another. In light mode 400 disappears, in dark 500 disappears. Couldn't test because there was no single source.
+
+After: **centralized tokens** in `src/lib/contrast-tokens.ts` (created during the campaign):
+
+```ts
+export const contrastTokens = {
+  dark: {
+    proficiency: '#a5b4fc',   // 10.91:1 on #0d1117
+    nivelLabel: '#e5e7eb',    // 8.2:1
+    dataTag: '#93c5fd',       // 7.1:1
+    accentReadable: '#fde68a' // 10.91:1
+  },
+  light: {
+    proficiency: '#4338ca',   // 6.69:1 on #f7f6f3
+    nivelLabel: '#374151',    // 7.8:1
+    dataTag: '#2563eb',       // 8.4:1
+    accentReadable: '#fde68a' // 6.69:1
+  }
+}
+```
+
+Every component now imports `contrastTokens[theme].proficiency` — **one source, one testable number**. VRT caught 4 visual regressions (commits `f14d8dff`, `cdcfc22f`, `6d169b0`) because the old baseline masked the bad contrast. New baseline = visual proof + numeric proof.
+
+## What changes and why it matters
+
+1. **Zero contrast regression**: CI fails if any token drops below 4.5:1. No manual review needed.
+2. **Tests that actually test**: 12 contrast tests with numeric expects. The critic accepts nothing less.
+3. **Real design system**: tokens replace random `text-gray-*`. Changing the palette = changing one file, not hunting 47 occurrences.
+4. **VRT as safety net**: 4 baselines regenerated (landing-desktop, landing-mobile, home, projetos). NÍVEL label height changed +3px (font/weight) — VRT caught it, unit test wouldn't have.
+
+## Next step
+
+Extend deterministic tokens to **all** text elements in the Portifolio (badges, links, footer, metadata). Today only proficiency, NÍVEL, Data and accent-readable have tokens. The rest still use `text-gray-*` or `var(--color-text-muted)` — which fails AA in light mode (4.39:1, commit `2ed46bb4` fixed to `#5a5a60` = 6.82:1). Goal: **zero `text-gray-*` in the codebase by end of January**.
