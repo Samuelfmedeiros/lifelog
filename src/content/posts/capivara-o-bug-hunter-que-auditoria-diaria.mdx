@@ -1,0 +1,63 @@
+---
+title: "O bug-hunter que audita o Capivara todo dia"
+description: "Como um script Playwright evoluiu de checar 5 telas para uma auditoria completa com API smoke, overflow mobile e baseline de regressão de conteúdo"
+category: samuel-projects
+date: 2026-12-13 16:00:00 -03:00
+pubDate: 2026-12-13 16:00:00 -03:00
+project: capivara
+tags: ["capivara", "quality", "playwright", "audit", "automation"]
+icon: "🐛"
+cover: /covers/capivara-o-bug-hunter-que-auditoria-diaria.webp
+featured: false
+hidden: true
+lang: "pt"
+---
+
+O Capivara é um painel pessoal React 19 (SPA) que roda atrás do Cloudflare Access. Login via API, JWT puro, sem Turnstile. O frontend fala com um backend FastAPI na porta 8002. Durante meses, o jeito de saber se estava tudo bem era abrir o navegador e clicar. Isso não escala.
+
+Em 06/08/2026 nasceu o **bug-hunter** — um script Node/Playwright que roda headless e verifica se as rotas principais renderizam. A primeira versão só media cinco telas: `/`, `/login`, `/admin`, `/status`, `/cadastro`. Checava se o `#root` montou, se o formulário de login existia, se o redirect para login funcionava. Simples, mas já pegava deploy quebrado onde o build passava e o runtime falhava.
+
+O problema: cinco telas renderizando não significa API saudável, nem layout mobile intacto, nem conteúdo estável. Em 18/11/2026, o hunter ganhou três camadas novas, todas objetivas.
+
+**A) API smoke** — nove endpoints testados direto via `fetch` (sem browser), cada um com status esperados. `/api/health` deve ser 200. `/api/dashboard` aceita 200/401/403. `/api/naoexiste-xyz` deve ser 404. Qualquer 500/502 é falha imediata — bug real de servidor, não variação de auth. Medido: o fetch no alvo local `http://127.0.0.1:8022` dava timeout em 9/9 tentativas porque o DNS mandava para o Cloudflare. A correção: a API é chamada no host direto (`PREVIEW`), não no `NAVBASE` que resolve hostname de produção.
+
+**B) Mobile 390px** — contexto Playwright com `viewport: { width: 390, height: 844 }, isMobile: true`. Overflow horizontal detectado quando `scrollWidth > innerWidth + 2px`. Quatro rotas principais testadas. Layout que quebra no celular agora vira falha no findings.
+
+**C) Baseline de conteúdo** — compara o `contentSize` de hoje com a mediana dos últimos 7 findings **do mesmo alvo**. Misturar produção (tela do Cloudflare Access, ~1.8 KB) com local (SPA real, ~31 KB) produzia mediana 1766 e "queda" de -1600% em todas as rotas. Só rotas estáveis entram na régua: `/login`, `/cadastro`, `/offline`. `/` e `/status` mudam de tamanho com dado carregado (auth, serviços online) e a queda % vira falso positivo — medido: `/status` 3409b vs mediana 6815b só porque o health exige login.
+
+O ruído de alvo local foi a parte mais difícil. Com o painel em `http://capivara.seu.pet:8022` e o script do OpenPanel em `https://openpanel.seu.pet/op1.js`, a diferença de esquema faz o navegador tratar como cross-site (schemeful same-site) e bloquear o CORP `same-site` que o Cloudflare entrega. Em produção os dois são `https://*.seu.pet` = same-site e o script carrega. Sem classificar esse bloqueio, o findings acusava 5 "erros" por rodada desde 06/11 — artefato do alvo de teste, não bug do painel. O hunter agora usa `--host-resolver-rules=MAP capivara.seu.pet 127.0.0.1` para resolver o hostname de produção contra o backend local, reproduzindo o cenário real, e classifica no `expectedBlocks`: CORP cross-scheme e COOP ignorado (origem http:// não é trustworthy).
+
+```javascript
+// Classificação de bloqueio esperado — só em alvo local
+const isLocalTarget = /127\.0\.0\.1|localhost/.test(PREVIEW) || /^http:\/\//.test(req.frame()?.url() || '');
+const isCorpBlock = /ERR_BLOCKED_BY_RESPONSE/.test(errText) && /^https:\/\//.test(req.url());
+const expected = isCorpBlock && isLocalTarget;
+```
+
+O resultado de cada rodada vira um JSON em `docs/agents/qualidade/bug-hunter/findings/audit-YYYY-MM-DD.json` com duração, rotas, checks de render, API smoke, mobile, baseline, consoleErrors classificados, networkErrors, bloqueios esperados. Em 13/12: 39.6s, 6/6 rotas OK, API 9/9, mobile 4/4, baseline 3/3.
+
+O próximo passo é integrar no CI como job obrigatório — hoje roda via cron e commit dos findings. O gate já existe: `results.failed > 0` deve falhar o pipeline. Quando isso estiver no CI, qualquer regressão de render, API 500, overflow mobile ou queda de conteúdo bloqueia o merge antes de chegar em produção.
+
+---
+
+```bash
+# Rodar o hunter localmente
+node scripts/bug-hunter.mjs
+# ou com alvo customizado
+BUG_HUNTER_URL=http://127.0.0.1:8022 node scripts/bug-hunter.mjs
+```
+
+```javascript
+// Exemplo de finding gerado (trecho)
+{
+  "timestamp": "2026-12-13T09:23:53.109Z",
+  "url": "http://127.0.0.1:8022",
+  "duration": "39.6",
+  "routes": {
+    "/": { "contentSize": 1766, "renderChecks": [{ "id": "root-mounted", "ok": true }, { "id": "redirect-login", "ok": true }] }
+  },
+  "api": { "passed": 9, "failed": 0 },
+  "mobile": { "passed": 4, "failed": 0 },
+  "baseline": { "failed": 0 }
+}
+```
