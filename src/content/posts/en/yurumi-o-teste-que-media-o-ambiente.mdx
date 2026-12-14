@@ -1,0 +1,61 @@
+---
+title: "The test that measured the environment and filled the disk"
+description: "A backup test fired a real backup in a daemon thread and wrote ~4.8 GB per run. The root cause was a top-level import: patching the wrong namespace never landed."
+category: samuel-projects
+date: 2026-12-13 09:00:00 -03:00
+pubDate: 2026-12-14 12:00:00 -03:00
+project: yurumi
+tags: [yurumi, testing, quality, python, observability]
+lang: en
+hidden: true
+cover: /covers/yurumi-o-teste-que-media-o-ambiente.webp
+---
+
+The suite was green. All 34 tests passing, not a single red line in the report. And the host disk was at 95%, with sixty backup directories stacked in a place nobody had asked anything to write to, created over two days.
+
+The defect never showed up as a test failure. It showed up as a full disk, which is the most honest symptom there is: something is consuming real resource and no measurement covers it.
+
+## What was happening
+
+Yurumi has an internal backup job, the kind that runs on its own schedule. A test covered the basic case of that job. The problem is the test never mocked the backup function: it fired the real job, and the job spawned a daemon thread to do the copy.
+
+A daemon thread is the detail that separates a slow test from a test that does not end. The thread outlived the test. Worse: by the time the fixture removed the environment variable pointing at the isolated temporary directory, the thread had already resolved the real path, and kept writing there. Every suite run copied the entire home of the service, something close to 4.8 GB, to two destinations: the backup directory and a secondary destination that mirrors the copy winner.
+
+Sixty directories accumulated between December 12 and 13. Disk at 95%. All of that with the suite green.
+
+## The root cause: a top-level import
+
+The isolation fixture existed and was correct on paper. It patched the config function on the config module. What nobody had checked is where the backup module imported that function from:
+
+```python
+# the backup module imports at the top of the file:
+from core.config import get_config, yurumi_home
+```
+
+A top-level import creates its own binding inside the module that imports it. When the test patches `get_config` on the config module, the backup module keeps using the reference it captured at import time. The patch is valid, it is well written, and it has no effect at all on the code that actually runs.
+
+This is the class of defect that costs the most debugging time, because every piece of available evidence says the isolation is in place. The patch is there. The fixture runs. And the test keeps writing to the real disk.
+
+## The fix, in three parts
+
+Closing that class took three fronts, all in the same commit:
+
+- Isolate the secondary destination too. The automatic backup mirrors the winner to the other destination, so isolating only the main directory still left a full copy heading to production disk.
+- Patch the binding on the module that actually imports it. The fixture moved on to adjust both namespaces, source and consumer.
+- Mock the real backup function and synchronize on an event, to guarantee the daemon thread consumed the fake before the test environment was torn down. Without that synchronization the thread could wake up after the test and do the copy for real.
+
+The proof that it closed is the simplest one available: the suite stayed at 34 green tests and the directory count stopped growing. The number that rose on every run became the number that does not move.
+
+## The other side of the same coin
+
+On the same day, another closure dealt with the inverse symptom. A route test reported 386 calls in CI when it only measured its own. The routing of the local decider was global, took background noise from the other tests running in parallel, and the measurement added up what was not its own. The fix was sealing the binding of that routing in the test scope.
+
+And still on the same day, an A/B/A/B measurement of persistent session on the integration bridge said no: 0.3x and 1.06x, no confirmed gain. The default stayed off, and the decision was recorded with the measurement that justified it.
+
+## What this changes
+
+Three commits in one day, all about the same theme: the test that measures the environment instead of the code. One wrote 4.8 GB per run. Another summed 386 calls that were not its own. The third refused an optimization because the measurement did not support the claim.
+
+A green test is not a synonym for a test that measures. The difference between the two shows up in the disk, in the call count and in the clock, not in the report. And the ruler to detect it is always the same: if a test touches a real resource, it has to prove it touched only the resource it created.
+
+The next step is closing the same fence over the tests that still write to temporary paths on the host, one by one, measuring consumption before and after each.
