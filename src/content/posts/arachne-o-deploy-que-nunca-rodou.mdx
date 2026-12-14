@@ -31,7 +31,7 @@ Ou seja: o deploy discava SSH para fora para chegar a um host que, na prática, 
 
 O job antigo fazia pull, `up`, `sleep` e um `curl`. Se o health não respondesse de primeira, ele saía com erro e pronto: o container novo ficava no ar e não havia caminho de volta. O commit `12a6840` (PR #96) desenhou o health-gate que existe hoje — 12 tentativas com 5 segundos entre elas, cerca de 60 segundos de paciência, porque o start do serviço passa de 10 segundos com folga. Antes de subir, o job guarda a imagem que está no ar (`docker inspect --format '{{.Image}}'`); se o health não vier, ele reetiqueta a imagem anterior e sobe de novo. Rollback automático em vez de intervenção manual no meio da madrugada.
 
-O mesmo commit corrige uma mentira silenciosa do compose de produção: ele apontava para uma imagem de nome local, então o "deploy" recompilava a imagem na máquina a partir do código que o script de deploy não atualizava. A imagem no ar podia não ter nada a ver com o commit que a tag representava. Agora o compose referencia a imagem publicada pela CI.
+O mesmo commit corrige uma mentira silenciosa do compose de produção: ele apontava para uma imagem de nome local, então o "deploy" recompilava a imagem na máquina a partir do código que o script de deploy não atualizava. A imagem no ar podia não ter nada a ver com o commit que a tag representava. Agora o compose referência a imagem publicada pela CI.
 
 ## O CI que não conhecia o sistema
 
