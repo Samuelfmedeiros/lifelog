@@ -56,9 +56,9 @@ def main():
         headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json",
                  "Accept": "application/json"})
     try:
-        # nosec B310 — request montada com URL fixa do repo + schema validado
-        # acima (e1a4cc7e); bandit reprovava o Security Scan só pela chamada.
-        with urllib.request.urlopen(req, timeout=900) as r:
+        # nosec B310 precisa estar na MESMA linha do finding (medido 14/12:
+        # comentario na linha anterior NAO silencia o bandit).
+        with urllib.request.urlopen(req, timeout=900) as r:  # nosec B310
             body = json.loads(r.read().decode())
     except Exception as e:
         detail = ""
