@@ -1,0 +1,30 @@
+---
+title: "A lição do vocabulário de tags — alias não canoniza"
+description: "O gate de tags saiu de 30 erros para zero com 11 slugs novos no vocabulário. A lição: alias não basta; só o slug canônico em TAG_VOCAB cura o E1."
+category: samuel-projects
+date: 2026-12-14 16:00:00 -03:00
+pubDate: 2026-12-14 16:45:00 -03:00
+project: estudos
+tags: [estudos, gate, ci, frontmatter, guardrails]
+icon: "📚"
+cover: /covers/estudos-a-licao-do-vocabulario-de-tags.webp
+featured: false
+hidden: true
+lang: pt
+---
+
+Um CI verde pode esconder um conteúdo que não sai do lugar. O que travou a build na semana passada não foi um teste quebrado, um componente ausente nem um erro de digitação no gerador de site estático. Foi o passo de vocabulário de tags, com o erro `E1 tag fora do vocab` em oito arquivos, em português e em inglês. Um post inteiro ficou fora do ar por causa de uma palavra escrita no frontmatter. O sintoma era invisível até a build rodar: o repositório estava limpo, o commit subiu, e o passo `Tag vocabulary check (Opção C)` foi o único a reclamar.
+
+O commit `4c5af7dd` (13 de dezembro) mostra o escopo: dez arquivos alterados, oito deles posts publicados em 13 e 14 de dezembro nas duas línguas, mais `src/lib/tag-vocab.ts`. Antes da correção, `check-tags.py --strict` contava 30 erros. Depois: zero. Foram adicionados 11 slugs novos ao `TAG_VOCAB`, cada um colocado em ordem alfabética, com o label `pt` quando faz sentido para a exibição. O diff tocou oito posts já escritos e um único arquivo de vocabulário, mas o efeito foi sobre todos eles: nenhum passava no gate enquanto a tag não existisse no lugar certo. Foi um caso clássico de um erro pequeno que se replica porque ninguém confere o vocabulário antes de escrever.
+
+O vocabulário separa o slug canônico dos aliases de português para inglês. O alias `portifolio` aponta para `portfolio`, por exemplo. O problema foi duplo: em alguns posts a tag simplesmente não existia em lugar nenhum (`E1`), e em outros o autor usou a forma crua do alias em vez do slug canônico (`E6`, alias não canonizado). O alias sozinho não cura: ele apenas mapeia uma forma de exibição. Para sumir o erro, o slug canônico precisa estar no `TAG_VOCAB` e ser exatamente o que aparece no frontmatter do post. Adicionar só o alias, sem o slug canônico, deixa o `E6` no lugar e o CI continua vermelho mesmo depois de o autor achar que consertou.
+
+Uma linha resolveu o caso mais recente:
+```
+{ slug: 'flux', pt: 'Flux' },
+```
+O commit `d69afbcc` (10 de dezembro) adicionou exatamente isso: `flux` ao vocabulário canônico, um arquivo, duas linhas. Pequeno o suficiente para passar despercebido, decisivo o suficiente para liberar o post que usava a tag. Foi um exemplo de como um gate de conteúdo pequeno, aplicado com consistência, trava antes que um erro de digitação se espalhe por dez arquivos.
+
+A lição é simples e vale para qualquer gate de conteúdo: o vocabulário tem cerca de trezentos slugs e é fechado. Antes de inventar uma tag temática, conferir o que já existe. Alias não é substituto do canônico; é um atalho de exibição. O gate existe para forçar essa disciplina, e o CI não passa enquanto houver um `E1` solto em qualquer post, novo ou antigo. Um único slug fora do vocabulário é suficiente para segurar uma release inteira, por isso o valor está em conferir antes, não em corrigir depois.
+
+Próximo passo: antes de escrever qualquer post, conferir cada tag pretendida com `grep` no `src/lib/tag-vocab.ts`. Se o conceito for novo e legítimo, adicionar o slug canônico ao vocabulário no mesmo commit do post — nunca depois, nunca separado. Só assim a build fica verde e o post sai do estado oculto.
