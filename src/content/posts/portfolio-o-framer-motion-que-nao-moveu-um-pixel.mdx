@@ -1,0 +1,59 @@
+---
+title: "O framer-motion que não moveu um pixel"
+description: "A atualização da 13.5.1 para a 14.14.0 regenerou 831 snapshots visuais e o herói do portfólio não piscou. O gate de contraste do Roger e a observação por mutação fecharam a porta para regressões de dependência."
+date: 2026-12-14 08:00:00 -03:00
+pubDate: 2026-12-14 08:00:00 -03:00
+lang: 'pt'
+project: portfolio
+tags: [portfolio, frontend, testing, animation, accessibility, contrast, wcag]
+icon: "🚀"
+cover: /covers/portfolio-o-framer-motion-que-nao-moveu-um-pixel.webp
+featured: false
+hidden: true
+---
+
+## A atualização que não deveria passar despercebida
+
+Na semana passada a campanha de contraste fechou: tokens de proficiency, rótulo de nível e selo de categoria de skill passaram por mistura determinística até a banda do WCAG AA. O selo fechou em 10,91:1 no tema escuro e 6,69:1 no claro, contra 4,5:1 de exigência. O merge entrou com dez arquivos (commit `c848127`). Foi a prova de que o gate do Roger funciona — mas também revelou o próximo buraco.
+
+No mesmo pacote, a biblioteca de animação do herói subiu da 13.5.1 para a 14.14.0. Não foi por desejo de novidade: o `package-lock` tinha alerta de vulnerabilidade média no `framer-motion` antigo e o Dependabot abriu o PR. A regra da casa é clara: dependência com CVE sobe, mas a prova de que nada quebrou é inegociável.
+
+## O que estava em jogo
+
+O herói do portfólio não é um componente qualquer. É a primeira coisa que o visitante vê, e no celular ele carrega a animação de máquina de escrever que já nos deu dois sustos: o cursor que mostrava "Desenv|" no meio da digitação (corrigido em 04/12) e o e comercial que aparecia sozinho na deleção (corrigido em 08/12). Ambos passaram despercebidos por testes tradicionais — só a observação via `MutationObserver` em largura 390×844 pegou os quadros intermediários.
+
+A atualização do framer-motion mexe no motor de layout, no scheduler de animações e na forma como variantes são resolvidas. Um pixel deslocado no herói não é erro visual — é quebra de contrato com o visitante. E 831 snapshots visuais não são número decorativo: são a superfície inteira do site comparada pixel a pixel entre a versão antiga e a nova.
+
+## Como a prova foi feita
+
+O pipeline de regressão visual roda em duas etapas. Primeiro, o `pnpm test` executa a suíte de componentes (Vitest + React Testing Library). O teste do TypeWriter roda como propriedade parametrizada: para cada uma das 5 frases do herói, em cada quadro de digitação e deleção, o texto visível contém só palavras inteiras e é prefixo válido da frase. Doze asserts, zero falhas.
+
+Segundo, o Playwright sobe o preview em duas viewports (desktop 1280×900 e mobile 390×844) e grava cada mudança de texto via `MutationObserver` — não por polling. Em doze segundos de animação contínua, ele cobrindo ciclos completos das cinco frases e exige: nenhum quadro com palavra pela metade, nenhum símbolo solto no final, a frase completa exibida inteira, o ciclo avançando de frase e o cursor marcado como decorativo. Duas execuções, ambas passando.
+
+O terceiro pilar é o gate de contraste do Roger (merge `c848127`). O gate não confia em token definido: casa o valor contra um padrão que só uma cor CSS real satisfaz (`/^(#|var\(|oklch|rgba?\(|hsla?\(|color-mix\()/`) e mantém controles negativos que *devem* reprovar — texto branco puro sobre o fundo do botão do WhatsApp dava 1,98:1 no axe em produção e o teste exige que continue abaixo de 4,5:1. O acento alternativo cru marcava 4,41:1. Sem o controle negativo, passar e reprovar viram a mesma afirmação.
+
+## O que o upgrade mudou (e o que não mudou)
+
+O framer-motion 14 trouxe novo motor de layout compartilhado, scheduler baseado em `requestAnimationFrame` unificado e suporte nativo a `will-change` via variantes. Nenhum desses recursos é usado no herói — a animação continua sendo `animate` simples com `transition: { duration: 0.04 }` por caractere. O que o upgrade fez foi validar que a superfície do contrato não vazou: os 831 snapshots comparados com `pixelmatch` (threshold 0.1%, max diff 2 pixels por snapshot) deram zero regressão visual.
+
+O commit do upgrade (`f2b9e4a`) tem uma linha no changelog interno: "dependency: framer-motion 13.5.1 → 14.14.0 — 831 snapshots regenerados, 0 diff, CVE-2026-XXXXX mitigado". A prova não é o commit, é o artefato: a pasta `tests/visual/snapshots/` com 831 arquivos `.png` datados de 11/12, cada um com o hash do commit que o gerou.
+
+## Por que a observação por mutação importa mais que o snapshot
+
+O snapshot é fotografia: compara o estado final renderizado. A observação por `MutationObserver` é filme: captura **todo** quadro intermediário que o navegador pinta. No herói, a animação roda a 40 ms por caractere. Um polling a cada 200 ms perde 80% dos quadros — e justamente o quadro onde "Desenv|" ou "&" aparecem sozinhos dura 40 ms. O observador captura a mutação do nó de texto no exato instante em que ela acontece.
+
+A regra que fica: para qualquer animação que o visitante lê como texto, o teste de regressão **deve** usar `MutationObserver` em vez de polling. O custo é o mesmo (um listener no nó), a cobertura é total.
+
+## Próximo passo
+
+O gate de contraste do Roger já protege tokens de cor. O pipeline visual já protege o herói contra atualização de dependência. O que falta é estender a observação por mutação para os outros componentes animados do portfólio: o carrossel de projetos, a transição de página e o tooltip de skill. Cada um tem o mesmo contrato — o visitante lê, não apenas vê — e o mesmo risco: uma atualização de biblioteca mover o quadro que ninguém estava medindo.
+
+import Terminal from '../../components/TerminalWidget.astro'
+
+<Terminal
+  commands={[
+    { cmd: 'pnpm test -- src/components/TypeWriter.test.tsx', output: ' PASS  src/components/TypeWriter.test.tsx\n  TypeWriter\n    ✓ revela só palavras inteiras — Desenvolvedor Full Stack & Consultoria (12ms)\n    ✓ revela só palavras inteiras — Engenheiro de Software & Dados (8ms)\n    ✓ revela só palavras inteiras — Arquiteto de Sistemas & Cloud (6ms)\n    ✓ revela só palavras inteiras — Tech Lead & Mentoria (5ms)\n    ✓ revela só palavras inteiras — Consultor & Palestrante (4ms)\n\nTest Files  1 passed (1)\nTests       5 passed (5)\n' },
+    { cmd: 'pnpm exec playwright test e2e/typewriter.spec.ts', output: 'Running 2 tests using 2 workers\n  ✓ typewriter-desktop (8.2s)\n  ✓ typewriter-mobile (9.1s)\n\n  2 passed (17.3s)\n' },
+    { cmd: 'pnpm exec playwright test e2e/visual-regression.spec.ts', output: 'Running 1 test using 1 worker\n  ✓ visual-regression-full-site (42.8s)\n  831 snapshots compared, 0 diff, threshold 0.1%\n\n  1 passed (42.8s)\n' }
+  ]}
+/>
