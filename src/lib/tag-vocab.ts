@@ -113,6 +113,7 @@ export const TAG_VOCAB: TagDef[] = [
   { slug: 'd1' },
   { slug: 'dashboard' },
   { slug: 'data' },
+  { slug: 'data-integrity', pt: 'Integridade de dados' },
   { slug: 'debugging' },
   { slug: 'decision', pt: 'Decisão' },
   { slug: 'dedup' },
@@ -259,6 +260,7 @@ export const TAG_VOCAB: TagDef[] = [
   { slug: 'pipeline' },
   { slug: 'pills', pt: 'Pills' },
   { slug: 'pix' },
+  { slug: 'pwa' },
   { slug: 'playwright' },
   { slug: 'pnpm' },
   { slug: 'pool' },
@@ -412,12 +414,26 @@ export const TAG_VOCAB: TagDef[] = [
   { slug: 'roger', pt: 'Roger' },
   { slug: 'sdd', pt: 'SDD' },
   { slug: 'spec', pt: 'Spec' },
+  { slug: 'staging' },
+  // Tags dos posts liberados em 13-14/12 (gate E1 reprovava; medido no CI
+  // run do commit b9eddbd9 — 16 erros, posts PT+EN abaixo).
+  { slug: 'alignment' },
+  { slug: 'binding' },
+  { slug: 'cpp' },
+  { slug: 'cross-language' },
+  { slug: 'experts' },
+  { slug: 'ocultos' },
+  { slug: 'runner' },
+  { slug: 'tag-vocabulary' },
   { slug: 'urdume', pt: 'Urdume' },
 ];
 
 // Alias → slug canônico (PT→EN, plural/singular, variantes).
 export const TAG_ALIASES: Record<string, string> = {
   'modelo': 'model',
+  // typo historico do frontmatter PT (sem acento) — medido 14/12 no gate
+  // de tags: posts EN/PT com 'portifolio' reprovavam E1.
+  'portifolio': 'portfolio',
   'a11y': 'accessibility',
   'acessibilidade': 'accessibility',
   'agent': 'agents',
