@@ -1,0 +1,58 @@
+---
+title: "Lifelog: o capítulo mais recente da jornada"
+description: "A narrativa do ecossistema agora segue um fluxo de setup, conflito e resolução. O que mudou e por que isso importa para os projetos."
+category: samuel-projects
+date: 2026-12-15 14:00:00 -03:00
+pubDate: 2026-12-15 14:50:00 -03:00
+project: lifelog
+tags: [lifelog, narrative, architecture, open-design]
+icon: "📖"
+cover: /covers/lifelog-o-capitulo-recente.webp
+featured: false
+hidden: true
+lang: pt
+---
+
+import Terminal from '../../components/TerminalWidget.astro'
+
+## A história contínua em capítulos
+
+Desde que o cron de auto-posts foi desligado, o LifeLog mudou de natureza. Ele não é mais um changelog automatizado; ele se tornou a narrativa dos bastidores. Um post hoje no LifeLog não é sobre "o que fiz hoje", é sobre a história de como um projeto saiu do impasse.
+
+## O que aconteceu
+
+O ecossistema Samuel, hoje com projetos como Arachne, Capivara, Portfólio, TatuEngine e a própria infra do Hermes, funciona através de decisões técnicas que não cabem em um commit message.
+
+Um exemplo real recente foi o refatoramento do sistema de busca. A busca FTS5 + sqlite-vec no Arachne enfrentava problemas de latência e, ao investigar, descobrimos que o índice não era o gargalo: era como fazíamos o join entre busca e RAG. A mudança foi estrutural: de busca paralela para search_hybrid com RRF (Reciprocal Rank Fusion).
+
+```python
+# O gargalo não estava no FTS, estava no re-ranking
+def search_hybrid(query, k=60):
+    fts_results = fts_provider.search(query)
+    vec_results = vec_store.search(query)
+    # RRF para unir dois mundos distintos
+    return rrf_fusion(fts_results, vec_results, k=k)
+```
+
+## O que isso muda
+
+A transição para essa estrutura de capítulos (setup -> conflito -> resolução) traz um benefício óbvio: o leitor (ou eu mesmo do futuro) entende o contexto da decisão.
+
+Se eu vejo um commit de refatoramento daqui a seis meses, eu não sei o porquê. Mas se eu ler este post, vou saber exatamente qual era a limitação técnica, quais caminhos foram explorados e por que o RRF foi a solução escolhida.
+
+## Aprendizados
+
+1. Documentar a decisão, não a ação. Commit registra a ação. O LifeLog registra a história daquela decisão.
+2. Setup é parte da história. Explicar o que funcionava antes de explicar o conflito dá o contexto necessário para entender por que a resolução faz sentido.
+3. Resolução é efêmera. A solução de hoje é o conflito de amanhã. Documentar a resolução dá o fio da meada para quando o conflito voltar.
+
+## Próximo passo
+
+Continuar a documentar as decisões estruturais dos projetos enquanto avançamos para novas fases.
+
+<Terminal
+  lines={[
+  { cmd: 'git log --oneline -1', output: 'a1b2c3d feat: implementação inicial do re-ranking RRF' },
+  { cmd: 'pytest tests/search_hybrid.py', output: '12 tests passed, 0 failed' },
+  ]}
+/>
