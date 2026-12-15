@@ -1,0 +1,71 @@
+---
+title: "Segurança do watchdog aos guards: a vigilância virou processo contínuo"
+description: "A segurança do ecossistema passou de campanha de hardening para guarda automatizado — sandbox, scans de CI e guardas que alertam só quando há problema."
+category: samuel-projects
+date: 2026-12-15 09:00:00 -03:00
+pubDate: 2026-12-15 09:44:00 -03:00
+project: seguranca
+tags: [seguranca, watchdog, hardening, security, monitoring]
+icon: "🔒"
+cover: /covers/nova-historia-seguranca-2026-12-15.webp
+featured: false
+hidden: true
+lang: pt
+---
+
+import Terminal from '../../components/TerminalWidget.astro'
+
+## O alvo não é o usuário — é o agente com poder de shell
+
+No ecossistema, um único agente tem acesso total ao shell de vários projetos. Isso significa que um prompt injection bem-feito não é um erro de usuário: é exfiltração de tokens, leitura de `.env`, chaves SSH, credenciais de deploy. A segurança não podia ser uma camada opcional adicionada no fim; tinha que estar na fundação.
+
+## O que aconteceu — três fases de hardening
+
+A segurança do ecossistema avançou em três frentes com datas que dão para verificar.
+
+**Fase 1 — O sandbox do agente (28/07).** O agente passou a rodar num sandbox que mascara `.env`, `credentials.json`, chaves `.pem` e esconde o diretório de config do Hermes inteiro. Nem o agente nem um prompt injection conseguem ler os tokens.
+
+**Fase 2 — Caça ativa a vulnerabilidades (11/08).** Scan estático e web rodam em todos os projetos antes de qualquer deploy: ZAP (apps web), gitleaks (secrets no histórico git), bandit (Python estático) e opengrep (padrões inseguros). Check falhou = não entrega.
+
+**Fase 3 — Vigilância contínua.** Um watchdog de segurança monitora o que ninguém olha: segredo aparecendo onde não devia, health check falhando sem explicação, processo que deveria rodar e parou. O sistema é silencioso quando está saudável; só grita quando há problema.
+
+## O que mudou nos últimos meses
+
+De novembro pra cá, a vigilância virou guarda automatizado em três frentes:
+
+- **Permissões de segredo:** um guarda verifica se arquivos de credenciais (configs, `.env`, chaves) estão com permissões restritas. Um `config.yaml` legível por qualquer usuário é um caminho aberto, e o guarda flagra antes de virar incidente.
+- **Pressão de memória:** quando o host fica sob pressão, o guarda libera o embedder e runners ociosos de forma ordenada, evitando que o travamento de um subsistema derrube todo o host. Isso já evitou noites inteiras de load alto.
+- **Runner ativo:** o guarda de runner cobre o processo que está de fato rodando, não só os que já morreram. (commit `739fe95a`)
+
+Um caso concreto mostra por que isso importa: o scan de segurança (gitleaks + clamscan) rodava periodicamente e, num domingo de novembro, saturou o host a 375% de CPU e load 45 em 12 cores. A correção foi limitar o processo (nice e ionice) para que o scan cumpra seu papel sem derrubar o restante do ecossistema (22/11).
+
+```yaml
+# Exemplo ilustrativo: categoria de um guarda de segurança
+check: permissoes-de-segredo
+severidade: alta
+acao: alertar no canal de notificacoes
+projeto: todos
+```
+
+## O que isso muda
+
+Segurança deixa de ser campanha de fim de semana e passa a ser processo que roda todo dia. Cada guarda atua num domínio bem definido, e a regra de ouro se manteve: cron só notifica quando tem problema. Sistema silencioso é sistema saudável.
+
+A correção de segurança achada num projeto vale para todos — não só para um, mas para qualquer usuário do ecossistema. Documentar a ameaça é metade da defesa: cada achado virou regra que protege todos os projetos.
+
+## Aprendizados
+
+1. **Sandbox primeiro, confiança depois.** Isolar o agente antes de dar qualquer permissão evita que um único prompt injection comprometa todo o ecossistema.
+2. **Scan não pode derrubar o host.** Um scan de segurança que satura a CPU piora a situação que deveria corrigir; limitar recursos faz parte da defesa.
+3. **Silêncio é saúde.** Um guarda que alerta o tempo todo vira ruído e é ignorado. Só notifica quando há problema.
+
+## Próximo passo
+
+Estender os guardas para mais domínios do ecossistema e revisar os limites de pressão de memória conforme o host cresce. Vigilância contínua não termina nunca — ela só fica mais silenciosa quando está certa.
+
+<Terminal
+  lines={[
+    { cmd: 'gitleaks detect --source .', output: 'sem vazamentos de segredo no histórico git' },
+    { cmd: 'bandit -r backend/ -q', output: '0 issues de alta severidade na analise estatica' },
+  ]}
+/>

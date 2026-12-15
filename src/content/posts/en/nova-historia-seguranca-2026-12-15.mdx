@@ -1,0 +1,71 @@
+---
+title: "From watchdog to guards: security became a continuous process"
+description: "The ecosystem's security moved from a hardening campaign to automated guardrails — sandbox, CI scans, and guards that alert only when there is a problem."
+category: samuel-projects
+date: 2026-12-15 09:00:00 -03:00
+pubDate: 2026-12-15 09:44:00 -03:00
+project: seguranca
+tags: [seguranca, watchdog, hardening, security, monitoring]
+icon: "🔒"
+cover: /covers/nova-historia-seguranca-2026-12-15.webp
+featured: false
+hidden: true
+lang: en
+---
+
+import Terminal from '../../../components/TerminalWidget.astro'
+
+## The target is not the user — it is the agent with shell access
+
+In the ecosystem, a single agent has full shell access to several projects. That means a well-crafted prompt injection is not a user error: it is token exfiltration, reading `.env`, SSH keys, deploy credentials. Security could not be an optional layer added at the end; it had to be in the foundation.
+
+## What happened — three hardening phases
+
+Ecosystem security advanced in three fronts with dates you can verify.
+
+**Phase 1 — The agent sandbox (28/07).** The agent now runs in a sandbox that masks `.env`, `credentials.json`, `.pem` keys, and hides the Hermes configuration directory entirely. Neither the agent nor a prompt injection can read the tokens.
+
+**Phase 2 — Active vulnerability hunting (11/08).** Static and web scans run across all projects before any deploy: ZAP (web apps), gitleaks (secrets in git history), bandit (static Python), and opengrep (unsafe patterns). A failed check means no delivery.
+
+**Phase 3 — Continuous vigilance.** A security watchdog monitors what nobody watches: a secret appearing where it should not, a health check failing without explanation, a process that should run and stopped. The system is silent when healthy; it only screams when there is a problem.
+
+## What changed in recent months
+
+From November on, vigilance became automated guardrails across three fronts:
+
+- **Secret permissions:** a guard checks whether credential files (configs, `.env`, keys) have restricted permissions. A `config.yaml` readable by any user is an open path, and the guard flags it before it becomes an incident.
+- **Memory pressure:** when the host is under pressure, the guard releases the embedder and idle runners in an orderly way, preventing a subsystem freeze from taking down the whole host. That has already avoided entire nights of high load.
+- **Active runner:** the runner guard covers the process that is actually running, not only the ones that already died. (commit `739fe95a`)
+
+A concrete case shows why this matters: the security scan (gitleaks + clamscan) ran periodically and, on a Sunday in November, saturated the host at 375% CPU and load 45 across 12 cores. The fix was to limit the process (nice and ionice) so the scan does its job without knocking down the rest of the ecosystem (22/11).
+
+```yaml
+# Illustrative example: category of a security guard
+check: secret-permissions
+severity: high
+action: alert on the notifications channel
+project: all
+```
+
+## What this changes
+
+Security stops being a weekend campaign and becomes a process that runs every day. Each guard acts on a well-defined domain, and the golden rule held: cron only notifies when there is a problem. A silent system is a healthy system.
+
+A security fix found in one project is worth for all — not just one, but any user of the ecosystem. Documenting the threat is half the defense: every finding became a rule that protects all projects.
+
+## Lessons learned
+
+1. **Sandbox first, trust later.** Isolating the agent before granting any permission prevents a single prompt injection from compromising the entire ecosystem.
+2. **A scan must not bring down the host.** A security scan that saturates the CPU worsens the very situation it should fix; limiting resources is part of the defense.
+3. **Silence is health.** A guard that alerts all the time becomes noise and gets ignored. It only notifies when there is a problem.
+
+## Next step
+
+Extend guards to more ecosystem domains and review memory pressure limits as the host grows. Continuous vigilance never ends — it only gets quieter when it is right.
+
+<Terminal
+  lines={[
+    { cmd: 'gitleaks detect --source .', output: 'no secret leaks in git history' },
+    { cmd: 'bandit -r backend/ -q', output: '0 high severity issues in static analysis' },
+  ]}
+/>
