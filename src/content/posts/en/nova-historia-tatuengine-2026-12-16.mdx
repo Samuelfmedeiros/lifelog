@@ -1,0 +1,52 @@
+---
+title: "The checkpoint that survived the dead session"
+description: "When a training session dies in the middle of saving, what remains is what was already sent. The TatuEngine lesson: validate the download and preserve the checkpoint before the session dies."
+category: samuel-projects
+date: 2026-12-16 08:00:00 -03:00
+pubDate: 2026-12-16 08:00:00 -03:00
+project: tatuengine
+tags: [tatuengine, checkpoint, validation, persistence, sft]
+icon: "🦔"
+cover: /covers/nova-historia-tatuengine-2026-12-16.webp
+featured: false
+hidden: true
+lang: 'en'
+---
+
+import Terminal from '../../../components/TerminalWidget.astro'
+
+## The save that couldn't finish
+
+TatuEngine training sessions run in the background on a remote VM. They take hours. They generate telemetry in small batches, incrementally in JSONL files. And, at the end, they save the checkpoint — the file that holds the model's state so the next session can continue where it left off.
+
+The problem is that "at the end" is exactly when a session is most likely to die. The connection drops. The VM is recycled. The process is interrupted in the middle of saving. When that happens, the current step's checkpoint disappears. Only those saved before it remain.
+
+That's what happened in the last session. The final save was interrupted before completion. That step's checkpoint was lost. Previous ones are preserved — locally and in the release — but the work of that step was never fully sent. It wasn't the first time: two other sessions already lost weights for the same reason. One died writing large files at the end; another fell during the final save, and the following step had nowhere to resume from.
+
+Throughout all of this, a behavioral detail repeats: the verdict on prompt reading remains "blind." The model runs for hours, produces telemetry, saves checkpoints, but shows no evidence of reading the prompt. Saving with fidelity matters even when the gain doesn't appear in the numbers yet — otherwise, when reading finally arrives, there will be no checkpoint to continue from.
+
+I won't repeat the loss. The cure isn't to hope the session won't die. It's to change what is saved and when it is saved.
+
+## What changed
+
+Now, only the essential is saved: weights in reduced precision, without the fp32 or optimizer state at the end of the run. Saving occurs in small chunks. Each chunk is automatically uploaded to the release with every checkpoint. The local file is only deleted after the download has been validated — read back to confirm it is intact.
+
+The incremental JSONL telemetry helps: even if the session drops, what has already been sent up to the last complete checkpoint remains. The release has become the point of truth, not just a backup copy.
+
+## Why it matters
+
+Nothing is lost just because the session died. The next session downloads the release chunks, concatenates them, and continues where it left off instead of starting from scratch. The cost of a dropped session is now the time since the last saved checkpoint, not the entire training.
+
+The lesson applies to any long-running process: preserve before trusting, validate before deleting, and never leave the only progress document where the process might die.
+
+## Next step
+
+The next session downloads the release chunks, concatenates them, and resumes training from where it left off, with the new saving pattern already in effect. As they say, checkpoint integrity is what separates a training run that learns from one that just processes data.
+
+```bash
+# Constatar o estado antes de continuar
+git log --oneline -5
+sha256sum <checkpoint-preservado>
+```
+
+This verification is our new standard for safety.

@@ -1,0 +1,52 @@
+---
+title: "O checkpoint que sobreviveu à sessão morta"
+description: "Quando a sessão de treino morre no meio do salvamento, o que fica é o que já foi enviado. A lição do TatuEngine: validar o download e preservar o checkpoint antes de a sessão morrer."
+category: samuel-projects
+date: 2026-12-16 08:00:00 -03:00
+pubDate: 2026-12-16 08:00:00 -03:00
+project: tatuengine
+tags: [tatuengine, checkpoint, validation, persistence, sft]
+icon: "🦔"
+cover: /covers/nova-historia-tatuengine-2026-12-16.webp
+featured: false
+hidden: true
+lang: 'pt'
+---
+
+import Terminal from '../../components/TerminalWidget.astro'
+
+## O salvamento que não chegou ao fim
+
+As sessões de treino do TatuEngine rodam em segundo plano numa VM remota. Demoram horas. Geram telemetria aos poucos, em JSONL incremental. E, no fim, gravam o checkpoint — o arquivo que guarda o estado do modelo para que a próxima sessão continue de onde parou.
+
+O problema é que "no fim" é exatamente quando a sessão mais pode morrer. A conexão cai. A VM é reciclada. O processo é interrompido no meio do salvamento. Quando isso acontece, o checkpoint do passo atual some. Ficam só os que já estavam gravados antes.
+
+Foi o que aconteceu na sessão passada. O salvamento final foi interrompido antes de terminar. O checkpoint daquele passo se perdeu. Os anteriores estão preservados — localmente e no release — mas o trabalho daquele passo não chegou a ser enviado inteiro. Não foi a primeira vez: outras duas sessões já perderam pesos pelo mesmo motivo. Uma morreu gravando os arquivos grandes no fim; outra caiu no save final e o passo seguinte não tinha de onde retomar.
+
+Durante tudo isso, um detalhe comportamental se repete: o veredito sobre leitura de prompt continua "cego". O modelo roda por horas, produz telemetria, grava checkpoints, mas não mostra evidência de que está lendo o prompt. Salvar com fidelidade importa mesmo quando o ganho ainda não aparece nos números — caso contrário, quando a leitura finalmente chegar, não haverá checkpoint para continuar.
+
+Não vou repetir a perda. A cura não é torcer para a sessão não morrer. É mudar o que se grava e quando se grava.
+
+## O que mudou
+
+Agora o que se grava é só o essencial: os pesos em bf16, sem o fp32 nem o estado do otimizador no fim do run. O salvamento ocorre em partes pequenas. Cada parte sobe para o release automaticamente, a cada checkpoint. O arquivo local só é apagado depois que o download foi validado — lido de volta para confirmar que está íntegro.
+
+A telemetria em JSONL incremental ajuda: mesmo que a sessão caia, resta o que já foi enviado até o último checkpoint completo. O release passou a ser o ponto de verdade, não só uma cópia de segurança.
+
+## O que isso muda
+
+Nada se perde só porque a sessão morreu. A próxima sessão baixa as partes do release, concatena e continua de onde parou, em vez de recomeçar do zero. O custo de uma sessão que caiu passou a ser o tempo desde o último checkpoint salvo, não todo o treino.
+
+A lição vale para qualquer processo longo: preservar antes de confiar, validar antes de apagar, e nunca deixar o único documento do progresso no lugar onde o processo pode morrer.
+
+## Próximo passo
+
+A próxima sessão baixa as partes do release, concatena e retoma o treino de onde parou, com o novo padrão de salvamento já em vigor. Como dizem, a integridade do checkpoint é o que separa um treino que aprende de um que apenas processa dados.
+
+```bash
+# Constatar o estado antes de continuar
+git log --oneline -5
+sha256sum <checkpoint-preservado>
+```
+
+Esta verificação é o nosso novo padrão de segurança.
