@@ -1,0 +1,76 @@
+---
+title: "Dogwalk: a limpeza que revelou o que estava quebrado"
+description: "Três levas de qualidade em 48 horas: ícones vazando como texto, 36 arquivos mortos e 138 controles sem nome acessível. O que a varredura encontrou e como o Dogwalk ficou mais confiável."
+category: samuel-projects
+date: 2026-12-15 16:00:00 -03:00
+pubDate: 2026-12-15 16:00:00 -03:00
+project: dogwalk
+tags: [dogwalk, qualidade, acessibilidade, limpeza, testes]
+icon: "🐶"
+cover: /covers/nova-historia-dogwalk-2026-12-15.webp
+featured: false
+hidden: true
+lang: 'pt'
+---
+
+O Dogwalk acumulou três levas de qualidade em menos de 48 horas. Não foi planejado — uma coisa puxou a outra. Começou com um pitfall de ícone que vazava o nome como texto na tela. A varredura para corrigir isso expôs arquivos órfãos que ninguém sabia que existiam. E o teste de acessibilidade que nasceu no meio do caminho pegou 138 controles de formulário invisíveis para leitor de tela.
+
+Cada leva deixou um rastro mensurável: 12 slots de ícone corrigidos, 36 arquivos removidos, 138 controles ganharam nome acessível. E, mais importante, três guardas de anti-regressão que impedem o problema de voltar.
+
+## O ícone que virou texto
+
+O componente `AppIcon` era simples: recebia um nome de ícone (string) e renderizava o SVG correspondente. O problema é que em 12 lugares do código o ícone era passado como string vazia `''` ou como `{x.icon}` cru — sem o componente wrapper. O React renderizava o nome do ícone como texto puro: "PrivacyPolicy", "Schedule", "Settings" apareciam na interface ao lado do botão.
+
+```jsx
+// Antes: vazava o nome como texto
+<AppIcon icon={item.icon} />  // item.icon = "PrivacyPolicy"
+
+// Depois: componente garante SVG ou nada
+<AppIcon icon={item.icon} />
+```
+
+A correção (`a280848d`) tocou 17 arquivos. Além dos 12 slots vazando, havia um slot vazio no `WeeklySchedule` — o ícone simplesmente sumia porque `icon: ''` não casava com nenhum SVG. O fix padronizou: `icon: ''` virou ícone explícito (`sun`/`moon` para turnos) e os testes que fixavam string vazia foram atualizados para o contrato novo.
+
+Nasceu daí o primeiro guarda: `icon-interpolation.test.jsx`. Ele varre `src/components` e `src/pages` procurando interpolação de ícone sem o componente `AppIcon`. Se aparecer `<span>{item.icon}</span>` ou similar, o teste falha. 13 offenders viraram 0 na primeira rodada.
+
+## 36 arquivos que ninguém usava
+
+A varredura de ícones exigiu olhar import/export em toda a árvore `src/`. No processo, apareceu uma lista de 36 arquivos sem nenhum consumidor — nem import estático, nem import dinâmico por nome, nem referência em testes.
+
+Eram componentes de onboarding antigos (`PasseadorOnboarding`, `TransporterOnboarding`), painéis de tutor e walker que a refatoração de 2024 substituiu, UI do shadcn nunca usada (`calendar`, `skeleton`, `sonner`), `SearchFilters` e `ViewToggle` substituídos por `FilterSheet`, e o `lazyComponents.js` que carregava rotas que não existem mais.
+
+O commit `804aa2b9` removeu tudo de uma vez: 4.805 linhas a menos. A prova de que nada quebrou: `vitest` seguiu com 276 arquivos e 3.219 testes passed, build `RC=0`. O roadmap P3 (limpeza de código morto) fechou com 36 órfãos confirmados — incluindo `finance/professional` que já nem existiam mais.
+
+## 138 controles invisíveis
+
+O terceiro guarda nasceu de uma auditoria WCAG 3.3.2/4.1.2. Havia 138 controles `<input>`, `<textarea>`, `<select>` brutos em 49 arquivos que só tinham `placeholder` ou `label` solta — para leitor de tela, aquilo não existe. Receberam `aria-label` derivado do contexto (label ou placeholder vizinho).
+
+Os componentes base (`UI/Input`, `FormField`, `FormTextarea`, `FormSelect`, `FloatingLabelInput`, `NumberInput`) ganharam `useId` + `htmlFor`/`id` para ligar label e controle de forma robusta. Honeypots anti-bot (campos invisíveis em `LoginPage`, `LoginModal`, `MasterLogin`, `signup` x2) viraram `aria-hidden` — não devem ter nome acessível, senão confundem o leitor.
+
+O segundo guarda: `form-labels.test.jsx`. Ele varre `src/pages` e `src/components` e falha se qualquer controle de formulário voltar sem nome acessível. É um teste de estrutura, não de snapshot — roda rápido e pega regressão no CI.
+
+## O que muda
+
+Três levas, três guardas. O Dogwalk agora tem:
+- Teste que impede ícone vazar como texto
+- Teste que impede controle de formulário sem nome acessível
+- CI que roda os dois a cada push
+
+O código ficou menor (4.805 linhas a menos), mais acessível (138 controles corrigidos) e mais previsível (ícones só via componente). A dívida técnica que ninguém via virou barreira automática.
+
+## Próximo passo
+
+A varredura de ícones cobriu `src/components` e `src/pages`. Faltam `src/hooks` e `src/utils` — o guarda `icon-interpolation` já está pronto para expandir. E o `form-labels` pode virar regra de lint compartilhada entre projetos.
+
+```bash
+# Rodar os dois guardas locais
+npx vitest run src/components/UI/__tests__/icon-interpolation.test.jsx
+npx vitest run src/components/UI/__tests__/form-labels.test.jsx
+```
+
+import Terminal from '../../components/TerminalWidget.astro'
+
+<Terminal commands={[
+  { cmd: "npx vitest run src/components/UI/__tests__/icon-interpolation.test.jsx", output: "✓ 13 passed - 0 offenders" },
+  { cmd: "npx vitest run src/components/UI/__tests__/form-labels.test.jsx", output: "✓ 49 files scanned - 0 missing accessible names" }
+]} />

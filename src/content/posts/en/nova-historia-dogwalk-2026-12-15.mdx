@@ -1,0 +1,76 @@
+---
+title: "Dogwalk: the cleanup that revealed what was broken"
+description: "Three quality waves in 48 hours: icons leaking as text, 36 dead files, and 138 form controls without accessible names. What the sweep found and how Dogwalk became more reliable."
+category: samuel-projects
+date: 2026-12-15 16:00:00 -03:00
+pubDate: 2026-12-15 16:00:00 -03:00
+project: dogwalk
+tags: [dogwalk, quality, accessibility, cleanup, tests]
+icon: "🐶"
+cover: /covers/nova-historia-dogwalk-2026-12-15.webp
+featured: false
+hidden: true
+lang: 'en'
+---
+
+Dogwalk accumulated three quality waves in under 48 hours. It wasn't planned — one thing pulled the next. It started with an icon pitfall leaking the icon name as text on screen. The sweep to fix that exposed orphan files nobody knew existed. And the accessibility test born mid-way caught 138 form controls invisible to screen readers.
+
+Each wave left a measurable trail: 12 icon slots fixed, 36 files removed, 138 controls gained accessible names. And, most importantly, three anti-regression guards that prevent the problem from returning.
+
+## The icon that turned into text
+
+The `AppIcon` component was simple: it received an icon name (string) and rendered the matching SVG. The problem was that in 12 places across the codebase the icon was passed as an empty string `''` or as raw `{x.icon}` — without the wrapper component. React rendered the icon name as plain text: "PrivacyPolicy", "Schedule", "Settings" appeared on the interface next to the button.
+
+```jsx
+// Before: leaked name as text
+<AppIcon icon={item.icon} />  // item.icon = "PrivacyPolicy"
+
+// After: component guarantees SVG or nothing
+<AppIcon icon={item.icon} />
+```
+
+The fix (`a280848d`) touched 17 files. Beyond the 12 leaking slots, there was an empty slot in `WeeklySchedule` — the icon simply disappeared because `icon: ''` didn't match any SVG. The fix standardized: `icon: ''` became explicit icons (`sun`/`moon` for shifts) and tests that hardcoded empty strings were updated to the new contract.
+
+From this came the first guard: `icon-interpolation.test.jsx`. It scans `src/components` and `src/pages` looking for icon interpolation without the `AppIcon` component. If `<span>{item.icon}</span>` or similar appears, the test fails. 13 offenders became 0 in the first run.
+
+## 36 files nobody used
+
+The icon sweep required examining import/export across the entire `src/` tree. In the process, a list of 36 files with zero consumers surfaced — no static import, no dynamic import by name, no reference in tests.
+
+They were old onboarding components (`PasseadorOnboarding`, `TransporterOnboarding`), tutor and walker panels that the 2024 refactor replaced, unused shadcn UI (`calendar`, `skeleton`, `sonner`), `SearchFilters` and `ViewToggle` replaced by `FilterSheet`, and `lazyComponents.js` loading routes that no longer exist.
+
+Commit `804aa2b9` removed them all at once: 4,805 lines gone. Proof nothing broke: `vitest` still passed with 276 files and 3,219 tests, build `RC=0`. Roadmap P3 (dead code cleanup) closed with 36 confirmed orphans — including `finance/professional` that didn't even exist anymore.
+
+## 138 invisible controls
+
+The third guard came from a WCAG 3.3.2/4.1.2 audit. There were 138 raw `<input>`, `<textarea>`, `<select>` controls across 49 files that only had `placeholder` or a loose `label` — to a screen reader, they don't exist. They received `aria-label` derived from context (nearby label or placeholder).
+
+Base components (`UI/Input`, `FormField`, `FormTextarea`, `FormSelect`, `FloatingLabelInput`, `NumberInput`) gained `useId` + `htmlFor`/`id` to link label and control robustly. Anti-bot honeypots (invisible fields in `LoginPage`, `LoginModal`, `MasterLogin`, `signup` x2) became `aria-hidden` — they must not have an accessible name, or they confuse the reader.
+
+The second guard: `form-labels.test.jsx`. It scans `src/pages` and `src/components` and fails if any form control returns without an accessible name. It's a structural test, not a snapshot — runs fast and catches regressions in CI.
+
+## What changes
+
+Three waves, three guards. Dogwalk now has:
+- Test preventing icons from leaking as text
+- Test preventing form controls without accessible names
+- CI running both on every push
+
+The code got smaller (4,805 lines less), more accessible (138 controls fixed), and more predictable (icons only via component). Technical debt nobody saw turned into automatic barriers.
+
+## Next step
+
+The icon sweep covered `src/components` and `src/pages`. `src/hooks` and `src/utils` remain — the `icon-interpolation` guard is ready to expand. And `form-labels` could become a shared lint rule across projects.
+
+```bash
+# Run both guards locally
+npx vitest run src/components/UI/__tests__/icon-interpolation.test.jsx
+npx vitest run src/components/UI/__tests__/form-labels.test.jsx
+```
+
+import Terminal from '../../../components/TerminalWidget.astro'
+
+<Terminal commands={[
+  { cmd: "npx vitest run src/components/UI/__tests__/icon-interpolation.test.jsx", output: "✓ 13 passed - 0 offenders" },
+  { cmd: "npx vitest run src/components/UI/__tests__/form-labels.test.jsx", output: "✓ 49 files scanned - 0 missing accessible names" }
+]} />
