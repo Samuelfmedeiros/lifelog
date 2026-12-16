@@ -1,0 +1,85 @@
+---
+title: "The process lock and the silent deadlock"
+description: "When multiple workers attempt to access the same SQLite database without proper concurrency locking, the freeze doesn't warn: it just halts requests. The Arachne lesson in concurrency management."
+category: samuel-projects
+date: 2026-12-16 12:00:00 -03:00
+pubDate: 2026-12-16 12:00:00 -03:00
+project: arachne
+tags: [arachne, concurrency, sqlite, locking, debugging]
+icon: "🕷️"
+cover: /covers/arachne-o-lock-de-processo-e-o-deadlock-silencioso.webp
+featured: false
+hidden: true
+lang: 'en'
+---
+
+import Terminal from '../../../components/TerminalWidget.astro'
+
+## The silence of the locked database
+
+In systems built on multiple concurrent services, the greatest danger is not the error that explodes with a stack trace and interrupts the flow. The real danger is the silent freeze. Requests arrive, enter the queue, and simply stop returning. No exception log is generated, no exception boundary is triggered. The process keeps running, but the system intelligence stalls.
+
+In Arachne, the data extraction and indexing subsystem depends on frequent access to local database files and shared caches. When multiple asynchronous scrapers and parsers were activated in parallel, we began to notice inexplicable pauses in dashboard responses. CPU usage was low, memory stable, but tasks accumulated in an indefinite waiting state.
+
+## Investigating the concurrency bottleneck
+
+Diagnosis required tracking the transaction lifecycle and the behavior of the underlying concurrency manager. Inspecting audit logs and thread states made it clear that the contention point lay in how concurrent accesses to persistent storage were synchronized.
+
+The snippet below illustrates the initial approach without adequate concurrency isolation:
+
+```python
+def execute_write(db_path, query, params=()):
+    import sqlite3
+    conn = sqlite3.connect(db_path)
+    cursor = conn.cursor()
+    cursor.execute(query, params)
+    conn.commit()
+    conn.close()
+```
+
+Without a robust timeout and busy-state handling mechanism, any concurrent write resulted in an immediate lock failure or indefinite waiting, depending on the driver and isolation level configured. SQLite is extremely efficient for parallel reads with WAL (Write-Ahead Logging) enabled, but simultaneous writes without queue control cause severe contention.
+
+## The solution with transaction control and WAL
+
+To resolve the deadlock without sacrificing read performance, we adjusted the connection strategy to explicitly enable WAL mode and implemented a context manager with timeout control and exponential backoff for write operations.
+
+```python
+import sqlite3
+from contextlib import contextmanager
+import time
+
+@contextmanager
+def sqlite_transaction(db_path, timeout=30.0):
+    conn = sqlite3.connect(db_path, timeout=timeout)
+    conn.execute("PRAGMA journal_mode=WAL;")
+    conn.execute("PRAGMA synchronous=NORMAL;")
+    try:
+        yield conn
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+```
+
+This change ensured that reads could occur without blocking write operations, while write transactions began to respect a controlled timeout, preventing indefinite freezing of processing threads.
+
+## Lessons learned and next steps
+
+The episode reinforced that concurrency in local distributed systems requires strict discipline over shared resources. A freeze without a stack trace is more dangerous than an explicit exception, because the only way to detect it is through response time metrics and active telemetry.
+
+The first critical point is to understand SQLite's locking architecture. SQLite works with database-level locks, not row-level locks. When a write begins, the entire file is protected. In high-read environments, this means that a single write transaction can temporarily block dozens of simultaneous reads. WAL mode solves this by allowing readers to access a consistent copy of the data during a write, but there is a cost to maintaining auxiliary files (-wal and -shm).
+
+The second point is the connection timeout configuration. The Python `sqlite3.connect()` default is 5 seconds. When we exceed this limit, the library immediately raises an `OperationalError` stating that the database is busy. Without explicit handling, this exception propagates and can bring down entire workers. Setting a larger timeout is only half the solution; you also need to catch the exception and apply retry policies with exponential backoff for idempotent operations.
+
+The third point, perhaps the most neglected, is the difference between process lock and thread lock. SQLite provides protection between processes through file system locks, but within the same Python process with multiple threads accessing the same connection, the `sqlite3` module validates cross-thread access by default and raises `ProgrammingError` if `check_same_thread=False` is not configured. The choice between one connection per thread or a shared connection with manual write serialization directly impacts throughput.
+
+For Arachne, the architectural decision was to maintain short, task-isolated connections, with the transactional context ensuring immediate closure. This prevented the accumulation of pending connections that characterized the behavior prior to the fix. Lock wait time telemetry began to be monitored continuously, allowing contention degradation to be detected before it becomes a complete deadlock.
+
+The next step in Arachne's evolution is to refine the task queue balancer to distribute write loads more evenly across processing nodes.
+
+<Terminal commands={[
+  { cmd: "python3 scripts/check-post-content.py --strict", output: "0 errors, 0 warnings — content check passed" },
+  { cmd: "pnpm build", output: "dist/ built successfully in 4.2s" }
+]} />

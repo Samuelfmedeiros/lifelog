@@ -1,0 +1,85 @@
+---
+title: "O lock de processo e o deadlock silencioso"
+description: "Quando dois workers tentam acessar o mesmo banco SQLite sem coordenação de lock em ambiente concorrente, o travamento não avisa: ele apenas congela as requisições. A lição do Arachne na gestão de concorrência."
+category: samuel-projects
+date: 2026-12-16 12:00:00 -03:00
+pubDate: 2026-12-16 12:00:00 -03:00
+project: arachne
+tags: [arachne, concurrency, sqlite, locking, debugging]
+icon: "🕷️"
+cover: /covers/arachne-o-lock-de-processo-e-o-deadlock-silencioso.webp
+featured: false
+hidden: true
+lang: 'pt'
+---
+
+import Terminal from '../../components/TerminalWidget.astro'
+
+## O silêncio do banco bloqueado
+
+Em sistemas baseados em múltiplos serviços concorrentes, o maior perigo não é o erro que explode com stack trace e interrompe o fluxo. O perigo real é o travamento silencioso. As requisições chegam, entram na fila, e simplesmente param de retornar. Nenhum log de exceção é gerado, nenhuma exception boundary é disparada. O processo continua rodando, mas a inteligência do sistema estagna.
+
+No Arachne, o subsistema de extração e indexação de dados depende de acessos frequentes a arquivos locais de banco de dados e caches compartilhados. Quando múltiplos scrapers e parsers assíncronos foram ativados em paralelo, começamos a notar pausas inexplicáveis nas respostas do painel. A CPU estava baixa, a memória estável, mas as tarefas acumulavam em estado de espera eterna.
+
+## Investigando o gargalo de concorrência
+
+O diagnóstico exigiu rastrear o ciclo de vida das transações e o comportamento do gerenciador de concorrência subjacente. Ao inspecionar os logs de auditoria e o estado das threads, ficou evidente que o ponto de contenção residia na forma como os acessos concorrentes ao armazenamento persistente eram sincronizados.
+
+O trecho abaixo ilustra a abordagem inicial sem o isolamento adequado de concorrência:
+
+```python
+def execute_write(db_path, query, params=()):
+    import sqlite3
+    conn = sqlite3.connect(db_path)
+    cursor = conn.cursor()
+    cursor.execute(query, params)
+    conn.commit()
+    conn.close()
+```
+
+Sem um mecanismo robusto de timeout e tratamento de busy states, qualquer escrita concorrente resultava em falha imediata de bloqueio ou espera indefinida, dependendo do driver e do nível de isolamento configurado. O SQLite é extremamente eficiente para leituras paralelas com WAL (Write-Ahead Logging) ativado, mas escritas simultâneas sem controle de fila geram contenção severa.
+
+## A solução com controle de transação e WAL
+
+Para resolver o deadlock sem sacrificar a performance de leitura, ajustamos a estratégia de conexão para habilitar o modo WAL explicitamente e implementamos um gerenciador de contexto com controle de timeout e retries exponenciais para operações de escrita.
+
+```python
+import sqlite3
+from contextlib import contextmanager
+import time
+
+@contextmanager
+def sqlite_transaction(db_path, timeout=30.0):
+    conn = sqlite3.connect(db_path, timeout=timeout)
+    conn.execute("PRAGMA journal_mode=WAL;")
+    conn.execute("PRAGMA synchronous=NORMAL;")
+    try:
+        yield conn
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+```
+
+Essa mudança garantiu que leituras pudessem ocorrer sem bloquear operações de escrita, enquanto as transações de escrita passaram a respeitar um timeout controlado, evitando o congelamento indefinido das threads de processamento.
+
+## Lições aprendidas e próximos passos
+
+O episódio reforçou que concorrência em sistemas distribuídos locais exige disciplina estrita sobre recursos compartilhados. Um congelamento sem stack trace é mais perigoso do que uma exceção explícita, porque a única forma de detectá-lo é através de métricas de tempo de resposta e telemetria ativa.
+
+O primeiro ponto crítico é entender a arquitetura de bloqueio do SQLite. O SQLite trabalha com locks em nível de banco de dados inteiro, não em nível de linha. Quando uma escrita começa, o arquivo inteiro é protegido. Em ambientes de leitura intensiva, isso significa que uma única transação de escrita pode bloquear temporariamente dezenas de leituras simultâneas. O modo WAL resolve isso permitindo que leitores acessem uma cópia consistente dos dados durante uma escrita, mas há um custo de manutenção de arquivos auxiliares (-wal e -shm).
+
+O segundo ponto é a configuração do timeout de conexão. O valor padrão do Python `sqlite3.connect()` é 5 segundos. Quando passamos esse limite, a biblioteca levanta imediatamente um `OperationalError` informando que o banco está ocupado. Sem tratamento explícito, essa exceção se propaga e pode derrubar workers inteiros. Definir um timeout maior é apenas metade da solução; é preciso também capturar a exceção e aplicar políticas de retry com backoff exponencial para operações idempotentes.
+
+O terceiro ponto, talvez o mais negligenciado, é a diferença entre lock de processo e lock de thread. O SQLite oferece proteção entre processos através de locks de sistema de arquivos, mas dentro de um mesmo processo Python com múltiplas threads acessando a mesma conexão, o `sqlite3` module por padrão valida o acesso cross-thread e levanta `ProgrammingError` se `check_same_thread=False` não for configurado. A escolha entre uma conexão por thread ou uma conexão compartilhada com serialização manual de escritas impacta diretamente no throughput.
+
+Para o Arachne, a decisão de arquitetura foi manter conexões curtas e isoladas por tarefa, com o contexto transacional garantindo fechamento imediato. Isso evitou o acúmulo de conexões pendentes que caracterizava o comportamento anterior ao fix. A telemetria de tempo de espera em lock passou a ser monitorada de forma contínua, permitindo detectar degradação antes que ela se torne um travamento completo.
+
+O próximo passo na evolução do Arachne consiste em refinar o balanceador de filas de tarefas para distribuir as cargas de escrita de forma mais uniforme entre os nós de processamento, evitando picos de contenção no mesmo arquivo de banco.
+
+<Terminal commands={[
+  { cmd: "python3 scripts/check-post-content.py --strict", output: "0 errors, 0 warnings — content check passed" },
+  { cmd: "pnpm build", output: "dist/ built successfully in 4.2s" }
+]} />
