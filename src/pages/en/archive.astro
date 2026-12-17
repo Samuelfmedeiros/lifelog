@@ -4,6 +4,7 @@ import ProjectIcon from '../../components/ProjectIcon.astro';
 import TagCloud from '../../components/TagCloud.astro';
 import { getCollection } from 'astro:content';
 import type { CollectionEntry } from 'astro:content';
+import { schemaColecao } from '../../lib/schema-lista';
 
 const locale = 'en' as const;
 const allPosts = await getCollection('posts');
@@ -38,9 +39,19 @@ for (const post of posts) {
 const tagsList = [...tagCount.entries()].map(([name, count]) => ({ name, count }));
 
 const t = (await import('../../lib/i18n')).getTranslations(locale);
+// AEO Fase 2: arquivo EN tambem CollectionPage + ItemList.
+const SITE = (Astro.site?.toString() || 'https://lifelog.seu.pet').replace(/\/+$/, '');
+const schema = schemaColecao({
+  site: SITE,
+  locale: 'en',
+  posts: posts.map((p) => ({ id: p.id, title: p.data.title, description: p.data.description, date: p.data.date })),
+  nome: t.archive.pageTitle,
+  descricao: t.archive.description,
+  caminho: '/en/archive/',
+});
 ---
 
-<BaseLayout title={t.archive.pageTitle} description={t.archive.description} locale={locale}>
+<BaseLayout title={t.archive.pageTitle} description={t.archive.description} locale={locale} schema={schema}>
   <h1 class="text-3xl font-extrabold mb-2" style="color: var(--color-heading)">{t.archive.title}</h1>
   <p class="mb-8" style="color: var(--color-text-muted)">{posts.length} posts total</p>
 

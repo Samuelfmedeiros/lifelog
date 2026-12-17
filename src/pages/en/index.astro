@@ -6,6 +6,7 @@ import FilterBar from '../../components/FilterBar.astro';
 import StoreExitBlock from '../../components/StoreExitBlock.astro';
 import { getCollection } from 'astro:content';
 import type { CollectionEntry } from 'astro:content';
+import { schemaHome } from '../../lib/schema-lista';
 
 const locale = 'en' as const;
 const allPosts = await getCollection('posts');
@@ -45,9 +46,18 @@ const t = (await import('../../lib/i18n')).getTranslations(locale);
 const subtitleHtml = 'The learning journey of <strong style="color: var(--color-accent)">Samuel Medeiros</strong>';
 const emptyMsg = 'No posts found';
 const emptyHint = 'Try changing the filters';
+// AEO Fase 2: home EN tambem sem JSON-LD antes (mesmo gap da home PT).
+const SITE = (Astro.site?.toString() || 'https://lifelog.seu.pet').replace(/\/$/, '');
+const homeSchema = schemaHome({
+  site: SITE,
+  locale: 'en',
+  posts: posts.map((p) => ({ id: p.id, title: p.data.title, description: p.data.description, date: getPubDate(p) })),
+  titulo: t.home.title,
+  descricao: t.home.description,
+});
 ---
 
-<BaseLayout title={t.home.title} description={t.home.description} locale={locale}>
+<BaseLayout title={t.home.title} description={t.home.description} locale={locale} schema={homeSchema}>
   <section class="mb-12 text-center">
     <h1 class="hero-title">LifeLog</h1>
     <p class="hero-subtitle" set:html={subtitleHtml}></p>
