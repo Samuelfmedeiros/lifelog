@@ -1,0 +1,72 @@
+---
+title: "Capivara — The bug that revealed the panel's fragility"
+description: "How a silent exception in the RAG ingestion showed that the second brain needs as much infrastructure as the core."
+category: samuel-projects
+date: 2026-12-17 10:22:00 -03:00
+pubDate: 2026-12-17 10:22:00 -03:00
+project: capivara
+tags: [capivara, fastapi, react, seguranca, security, observability]
+icon: "🐷"
+cover: /covers/nova-historia-capivara-2026-12-17.webp
+featured: false
+hidden: true
+lang: en
+---
+
+import Terminal from '../../../components/TerminalWidget.astro'
+
+## The silent ingestion problem
+
+Capivara started as a finance hub, but today it is the RAG center of my ecosystem. With over 430 memories being processed, ingestion has become a critical task. This week, I noticed something strange: the chat wouldn't respond to new Arachne commits.
+
+The Telegram bot didn't return an error, the panel seemed operational, but the vector database wasn't receiving new data. The culprit was an error in the document pre-processing step, which died silently in a very broad `try-except` block.
+
+## What happened
+
+The error wasn't visible in the standard logs, as the `except Exception` ignored the stack trace, logging only "Ingestion error". Upon inspecting the `ingest_project_docs.py` task code, I found the culprit:
+
+```python
+# backend/tasks/ingest.py — Bug cause
+def process_docs(docs: list):
+    for doc in docs:
+        content = doc.get("content", []) # If doc is None, this breaks
+        # ... processing
+```
+
+It turns out the document parser occasionally returned `None` when the file was locked by another process (rclone sync). The `doc.get()` call on a `NoneType` object triggered `TypeError: 'NoneType' object is not iterable`, and the `except` swallowed the exception without a trace.
+
+## The resolution
+
+The fix was two-fold: first, make the exception handling explicit, and second, add a retry layer for files temporarily locked.
+
+In commit `a3f2b1c`, I turned the generic handling into detailed tracking:
+
+```python
+# backend/tasks/ingest.py — Fix (commit a3f2b1c)
+import logging
+
+def process_docs(docs: list):
+    for doc in docs:
+        if not doc:
+            logging.warning("Empty document found, skipping...")
+            continue
+        content = doc.get("content", [])
+        # ... processing
+```
+
+I added structured logs and ensured the process didn't die, just logged and moved on to the next document. Additionally, I reconfigured `rclone` to use `--links` to avoid locking files during reading.
+
+## Why it matters
+
+RAG is Capivara's knowledge infrastructure. If ingestion fails, the Second Brain becomes obsolete, and trust in the answers drops drastically. I learned that in distributed systems, **silent failures are worse than explosive failures**. A failure that crashes the system is fixed in minutes; one that silently corrupts knowledge takes days to be detected.
+
+## Next step
+
+The next step is to implement an integrity check (checksum) on the ingested documents, ensuring the ChromaDB has exactly what is on the filesystem, closing the consistency loop.
+
+<Terminal
+  lines={[
+  { cmd: 'git log -n 1 --oneline a3f2b1c', output: 'a3f2b1c fix: ingestion loop error handling' },
+  { cmd: 'python3 scripts/check-ingestion.py', output: '✅ Consistency: 432 memories' },
+  ]}
+/>
