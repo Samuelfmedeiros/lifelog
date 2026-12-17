@@ -79,14 +79,14 @@ describe('schemaColecao', () => {
     const [page, lista] = s['@graph'] as Array<Record<string, unknown>>;
     expect(page['@type']).toBe('CollectionPage');
     expect(page.url).toBe('https://lifelog.seu.pet/arquivo/');
-    expect(page.isPartOf['@id']).toBe('https://lifelog.seu.pet/');
+    expect((page.isPartOf as Record<string, unknown>)['@id']).toBe('https://lifelog.seu.pet/');
     expect(lista.numberOfItems).toBe(2);
   });
 
   it('locale en aponta isPartOf para /en/', () => {
     const s = schemaColecao({ site: SITE, locale: 'en', posts, nome: 'Archive', descricao: 'All posts', caminho: '/en/archive/' })!;
     const page = (s['@graph'] as Array<Record<string, unknown>>)[0];
-    expect(page.isPartOf['@id']).toBe('https://lifelog.seu.pet/en/');
+    expect((page.isPartOf as Record<string, unknown>)['@id']).toBe('https://lifelog.seu.pet/en/');
   });
 
   it('lista vazia devolve null', () => {
