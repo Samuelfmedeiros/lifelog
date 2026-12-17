@@ -69,6 +69,9 @@ export default tseslint.config(
     rules: {
       'security/detect-non-literal-fs-filename': 'off',
       'security/detect-object-injection': 'off',
+      // Mesmo padrão do bloco e2e: sem isso o recommended cobra parâmetro de
+      // mock tipado (`_files: {files: unknown[]}`) e derruba o CI com ruído.
+      '@typescript-eslint/no-unused-vars': ['warn', { argsIgnorePattern: '^_', varsIgnorePattern: '^_' }],
     },
   },
   {
