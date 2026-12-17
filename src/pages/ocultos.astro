@@ -77,8 +77,19 @@ import { agruparParaCards, criarEliminaDefasadas } from '../lib/ocultos-lista.mj
   var defasadas = criarEliminaDefasadas();
   var SKEY = 'lifelog-ocultos-secret';
   var secret = sessionStorage.getItem(SKEY) || '';
-  var loginError = document.getElementById('login-error');
-  var globalMsg = document.getElementById('global-msg');
+
+  // Helpers de DOM tipados: getElementById/querySelector devolvem
+  // `... | null`, e o type check do CI reprovava o uso direto. Cast
+  // explicito aqui mantem o resto do arquivo sem ruido (D-29).
+  function byId<T extends HTMLElement = HTMLElement>(id: string): T {
+    return document.getElementById(id) as T;
+  }
+  function qs<T extends Element = Element>(root: ParentNode, sel: string): T {
+    return root.querySelector(sel) as T;
+  }
+
+  var loginError = byId('login-error');
+  var globalMsg = byId('global-msg');
 
   // Para onde voltar depois do login. O middleware manda ?next= quando alguem
   // abre um /ocultos/preview/... sem sessao aberta.
@@ -109,27 +120,27 @@ import { agruparParaCards, criarEliminaDefasadas } from '../lib/ocultos-lista.mj
     return false;
   }
 
-  function show(id) {
-    document.getElementById('login-step').classList.toggle('hidden', id !== 'login');
-    document.getElementById('list-step').classList.toggle('hidden', id !== 'list');
+  function show(id: string) {
+    byId('login-step').classList.toggle('hidden', id !== 'login');
+    byId('list-step').classList.toggle('hidden', id !== 'list');
   }
 
-  function msg(el, text, ok) {
+  function msg(el: HTMLElement, text: string, ok?: boolean) {
     el.textContent = text;
     el.style.color = ok ? '#4ade80' : '#ff6b6b';
     el.classList.remove('hidden');
   }
 
-  function esc(s) {
+  function esc(s: string) {
     return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
   }
 
-  async function api(path, body) {
-    var headers = { 'Authorization': 'Bearer ' + secret };
-    var opts = { headers: headers };
+  async function api(path: string, body?: unknown) {
+    var headers: Record<string, string> = { 'Authorization': 'Bearer ' + secret };
+    var opts: RequestInit = { headers: headers };
     if (body) {
       opts.method = 'POST';
-      opts.headers['Content-Type'] = 'application/json';
+      opts.headers = { ...headers, 'Content-Type': 'application/json' };
       opts.body = JSON.stringify(body);
     }
     var res = await fetch(path, opts);
@@ -138,12 +149,24 @@ import { agruparParaCards, criarEliminaDefasadas } from '../lib/ocultos-lista.mj
     return { status: res.status, data: data };
   }
 
-  function renderPost(entry) {
+  /** Entrada de /api/ocultos — o mesmo envelope que ocultos-lista.mjs agrupa. */
+  type OcultoEntry = {
+    slug?: string;
+    path?: string;
+    lang?: string;
+    langs?: string[];
+    title?: string;
+    date?: string;
+    cover?: string;
+    content?: string;
+  };
+
+  function renderPost(entry: OcultoEntry) {
     var langs = entry.langs && entry.langs.length ? entry.langs : [entry.lang || 'pt'];
     var langBadges = langs.map(function (l) {
       return '<span class="text-xs px-2 py-0.5 rounded-full mr-1" style="background: var(--color-accent-soft, rgba(0,212,255,.15)); color: var(--color-accent)">' + l.toUpperCase() + '</span>';
     }).join('');
-    var preview = entry.content.replace(/^---[\s\S]*?---/, '').slice(0, 600);
+    var preview = (entry.content || '').replace(/^---[\s\S]*?---/, '').slice(0, 600);
     var el = document.createElement('div');
     el.className = 'p-5 rounded-xl';
     el.style.cssText = 'background: var(--color-bg-card); border: 1px solid var(--color-border)';
@@ -152,8 +175,8 @@ import { agruparParaCards, criarEliminaDefasadas } from '../lib/ocultos-lista.mj
     // o Samuel via "esta sem capa" e nao tinha como saber se o post tinha capa.
     // Fallback: capa ausente -> bloco com icone do projeto, nunca card vazio mudo.
     var coverHtml = entry.cover
-      ? '<img src="' + esc(entry.cover) + '" alt="" loading="lazy" class="w-full h-32 object-cover rounded-lg mb-3" style="border: 1px solid var(--color-border)" onerror="this.style.display=\'none\';this.nextElementSibling&&(this.nextElementSibling.style.display=\'flex\')" />' +
-        '<div class="w-full h-32 rounded-lg mb-3 items-center justify-center text-xs hidden" style="display:none;background: var(--color-bg); border: 1px dashed #ff6b6b; color: #ff6b6b">capa nao carregou: ' + esc(entry.cover) + '</div>'
+      ? '<img src="' + esc(entry.cover || '') + '" alt="" loading="lazy" class="w-full h-32 object-cover rounded-lg mb-3" style="border: 1px solid var(--color-border)" onerror="this.style.display=\'none\';this.nextElementSibling&&(this.nextElementSibling.style.display=\'flex\')" />' +
+        '<div class="w-full h-32 rounded-lg mb-3 items-center justify-center text-xs hidden" style="display:none;background: var(--color-bg); border: 1px dashed #ff6b6b; color: #ff6b6b">capa nao carregou: ' + esc(entry.cover || '') + '</div>'
       : '<div class="w-full h-32 rounded-lg mb-3 flex items-center justify-center text-xs" style="background: var(--color-bg); border: 1px dashed var(--color-border); color: var(--color-text-muted)">SEM CAPA no frontmatter</div>';
     el.innerHTML =
       coverHtml +
@@ -163,11 +186,11 @@ import { agruparParaCards, criarEliminaDefasadas } from '../lib/ocultos-lista.mj
             langBadges +
             '<span class="text-xs" style="color: var(--color-text-muted)">' + esc(entry.date || '') + '</span>' +
           '</div>' +
-          '<h3 class="font-bold" style="color: var(--color-heading); line-height: 1.35">' + esc(entry.title) + '</h3>' +
+          '<h3 class="font-bold" style="color: var(--color-heading); line-height: 1.35">' + esc(entry.title || '') + '</h3>' +
         '</div>' +
         '<div class="flex gap-2 sm:shrink-0">' +
-          '<button class="release-btn flex-1 sm:flex-none px-4 py-1.5 rounded-lg text-sm font-semibold" data-path="' + esc(entry.path) + '" style="background: var(--color-accent); color: #000">Liberar</button>' +
-          '<button class="recuse-btn flex-1 sm:flex-none px-4 py-1.5 rounded-lg text-sm font-semibold" data-path="' + esc(entry.path) + '" style="background: transparent; color: #ff6b6b; border: 1px solid #ff6b6b">Recusar</button>' +
+          '<button class="release-btn flex-1 sm:flex-none px-4 py-1.5 rounded-lg text-sm font-semibold" data-path="' + esc(entry.path || '') + '" style="background: var(--color-accent); color: #000">Liberar</button>' +
+          '<button class="recuse-btn flex-1 sm:flex-none px-4 py-1.5 rounded-lg text-sm font-semibold" data-path="' + esc(entry.path || '') + '" style="background: transparent; color: #ff6b6b; border: 1px solid #ff6b6b">Recusar</button>' +
         '</div>' +
       '</div>' +
       '<div class="recuse-form hidden mt-3 p-3 rounded-lg" style="background: rgba(255,107,107,.08); border: 1px solid #ff6b6b">' +
@@ -182,8 +205,8 @@ import { agruparParaCards, criarEliminaDefasadas } from '../lib/ocultos-lista.mj
         '<details class="mt-3">' +
           '<summary class="text-sm cursor-pointer" style="color: var(--color-accent)">Ver preview renderizado (PT / EN)</summary>' +
           '<div class="mt-3 flex flex-wrap gap-2">' +
-            '<a href="/ocultos/preview/pt/' + encodeURIComponent(entry.slug) + '/" target="_blank" rel="noopener" class="px-4 py-1.5 rounded-lg text-sm font-semibold no-underline!" style="background: var(--color-accent); color: #000">Ver PT</a>' +
-            '<a href="/ocultos/preview/en/' + encodeURIComponent(entry.slug) + '/" target="_blank" rel="noopener" class="px-4 py-1.5 rounded-lg text-sm font-semibold no-underline!" style="border: 1px solid var(--color-accent); color: var(--color-accent)">Ver EN</a>' +
+            '<a href="/ocultos/preview/pt/' + encodeURIComponent(entry.slug || '') + '/" target="_blank" rel="noopener" class="px-4 py-1.5 rounded-lg text-sm font-semibold no-underline!" style="background: var(--color-accent); color: #000">Ver PT</a>' +
+            '<a href="/ocultos/preview/en/' + encodeURIComponent(entry.slug || '') + '/" target="_blank" rel="noopener" class="px-4 py-1.5 rounded-lg text-sm font-semibold no-underline!" style="border: 1px solid var(--color-accent); color: var(--color-accent)">Ver EN</a>' +
           '</div>' +
         '</details>' +
       '<details class="mt-3">' +
@@ -192,9 +215,9 @@ import { agruparParaCards, criarEliminaDefasadas } from '../lib/ocultos-lista.mj
       '</details>' +
       '<p class="release-status text-xs mt-2 hidden"></p>';
 
-    el.querySelector('.release-btn').addEventListener('click', async function (e) {
-      var btn = e.currentTarget;
-      var statusEl = el.querySelector('.release-status');
+    qs<HTMLButtonElement>(el, '.release-btn').addEventListener('click', async function (e) {
+      var btn = e.currentTarget as HTMLButtonElement;
+      var statusEl = qs<HTMLElement>(el, '.release-status');
       btn.disabled = true;
       statusEl.textContent = 'Liberando...';
       statusEl.style.color = 'var(--color-text-muted)';
@@ -227,12 +250,12 @@ import { agruparParaCards, criarEliminaDefasadas } from '../lib/ocultos-lista.mj
     });
 
     // Recusa: abre/fecha form e envia nota
-    var recuseBtn = el.querySelector('.recuse-btn');
-    var recuseForm = el.querySelector('.recuse-form');
-    var recuseNote = el.querySelector('.recuse-note');
-    var recuseSend = el.querySelector('.recuse-send');
-    var recuseCancel = el.querySelector('.recuse-cancel');
-    var recuseStatus = el.querySelector('.recuse-status');
+    var recuseBtn = qs<HTMLButtonElement>(el, '.recuse-btn');
+    var recuseForm = qs(el, '.recuse-form');
+    var recuseNote = qs<HTMLTextAreaElement>(el, '.recuse-note');
+    var recuseSend = qs<HTMLButtonElement>(el, '.recuse-send');
+    var recuseCancel = qs<HTMLButtonElement>(el, '.recuse-cancel');
+    var recuseStatus = qs<HTMLElement>(el, '.recuse-status');
 
     recuseBtn.addEventListener('click', function () {
       recuseForm.classList.toggle('hidden');
@@ -270,8 +293,8 @@ import { agruparParaCards, criarEliminaDefasadas } from '../lib/ocultos-lista.mj
   }
 
   async function loadList() {
-    var list = document.getElementById('list');
-    var empty = document.getElementById('list-empty');
+    var list = byId<HTMLDivElement>('list');
+    var empty = byId<HTMLParagraphElement>('list-empty');
     list.innerHTML = '';
     empty.classList.add('hidden');
     globalMsg.classList.add('hidden');
@@ -305,14 +328,14 @@ import { agruparParaCards, criarEliminaDefasadas } from '../lib/ocultos-lista.mj
       });
     }  }
 
-  document.getElementById('login-btn').addEventListener('click', async function () {
-    var val = document.getElementById('secret-input').value.trim();
+  byId('login-btn').addEventListener('click', async function () {
+    var val = byId<HTMLInputElement>('secret-input').value.trim();
     if (!val) {
       // Clique com campo vazio era engolido em silêncio (bug reportado pelo
       // Samuel em 04/12: "botão não aperta"). Agora responde e foca o input.
       msg(loginError, 'Digite o segredo.');
       loginError.classList.remove('hidden');
-      document.getElementById('secret-input').focus();
+      byId<HTMLInputElement>('secret-input').focus();
       return;
     }
     secret = val;
@@ -336,22 +359,22 @@ import { agruparParaCards, criarEliminaDefasadas } from '../lib/ocultos-lista.mj
     }
   });
 
-  document.getElementById('logout-btn').addEventListener('click', async function () {
+  byId('logout-btn').addEventListener('click', async function () {
     try { await fetch('/api/session', { method: 'DELETE', credentials: 'same-origin' }); } catch (e) {}
     secret = '';
     sessionStorage.removeItem(SKEY);
-    document.getElementById('secret-input').value = '';
+    byId<HTMLInputElement>('secret-input').value = '';
     show('login');
   });
 
-  document.getElementById('refresh-btn').addEventListener('click', loadList);
+  byId('refresh-btn').addEventListener('click', loadList);
 
-  document.getElementById('secret-input').addEventListener('keydown', function (e) {
-    if (e.key === 'Enter') document.getElementById('login-btn').click();
+  byId<HTMLInputElement>('secret-input').addEventListener('keydown', function (e) {
+    if (e.key === 'Enter') byId('login-btn').click();
   });
 
   if (secret) {
-    document.getElementById('secret-input').value = secret;
+    byId<HTMLInputElement>('secret-input').value = secret;
     if (NEXT) {
       // Veio de um preview sem sessao: abre a sessao e volta pro link pedido.
       abrirSessao().then(function (status) {

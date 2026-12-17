@@ -129,12 +129,11 @@ const breadcrumbSchema = {
         </div>
 
         <div class="flex flex-wrap gap-2">
-          {post.data.tags.map((tag) => (
+          {post.data.tags.map((tag: string) => (
             <a
-              ref={el => { if (el) el.style.cssText = `border-color:var(--color-accent);color:var(--color-accent);background:color-mix(in srgb,var(--color-accent) 20%,var(--color-bg))` }}
               href={`${locale === 'en' ? '/en/tag/' : '/tag/'}${encodeURIComponent(tag)}`}
-              class="px-3 py-1 text-xs rounded-full border border-solid no-underline! transition-[background,opacity] duration-200 hover:opacity-80"
-            >#{tagLabel(tag, locale)}</a>
+              class="tag no-underline"
+            >#{tagLabel(tag, locale as 'pt' | 'en')}</a>
           ))}
         </div>
       </header>
@@ -268,8 +267,8 @@ const breadcrumbSchema = {
         const KEY_SENT = 'll:assinar:enviado';
         const FRESH_MS = 5 * 60 * 1000;
         const form = document.getElementById('assinar-form');
-        const btn = document.getElementById('assinar-btn');
-        const input = document.getElementById('assinar-email');
+        const btn = document.getElementById('assinar-btn') as HTMLButtonElement | null;
+        const input = document.getElementById('assinar-email') as HTMLInputElement | null;
         const status = document.getElementById('assinar-status');
         const okBox = document.getElementById('assinar-ok');
         const okMsg = document.getElementById('assinar-ok-msg');
@@ -277,9 +276,9 @@ const breadcrumbSchema = {
 
         // sessionStorage pode estar bloqueada (modo restritivo) — falha silenciosa.
         const store = {
-          get(k) { try { return sessionStorage.getItem(k); } catch { return null; } },
-          set(k, v) { try { sessionStorage.setItem(k, v); } catch {} },
-          del(k) { try { sessionStorage.removeItem(k); } catch {} },
+          get(k: string) { try { return sessionStorage.getItem(k); } catch { return null; } },
+          set(k: string, v: string) { try { sessionStorage.setItem(k, v); } catch {} },
+          del(k: string) { try { sessionStorage.removeItem(k); } catch {} },
         };
 
         function resetForm() {

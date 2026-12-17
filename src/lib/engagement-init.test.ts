@@ -6,11 +6,13 @@ import { initEngagement } from './engagement';
 
 type Listener = { type: string; fn: EventListener; opts?: boolean | AddEventListenerOptions };
 
+type Ev = [string, string, Record<string, unknown>];
+
 function makeWorld() {
   const listeners: Listener[] = [];
   const removed: Listener[] = [];
   const storage = new Map<string, string>();
-  const events: unknown[][] = [];
+  const events: Ev[] = [];
 
   let now = 1_000_000_000_000;
   const advance = (ms: number) => {
@@ -33,7 +35,7 @@ function makeWorld() {
   const doc = {
     documentElement: { lang: 'pt-BR', scrollHeight: 3000 },
     location: { pathname: '/post/x' },
-    querySelectorAll: () => [],
+    querySelectorAll: (): Element[] => [],
     addEventListener: (type: string, fn: EventListener, opts?: boolean | AddEventListenerOptions) => {
       listeners.push({ type, fn, opts });
     },
@@ -55,10 +57,10 @@ function makeWorld() {
     };
   };
 
-  let poCallback: ((entries: unknown[]) => void) | null = null;
+  let poCallback: ((entries: unknown) => void) | null = null;
   let poDisconnected = false;
   const fakePO = class {
-    constructor(cb: (entries: unknown[]) => void) {
+    constructor(cb: (entries: unknown) => void) {
       poCallback = cb;
     }
     observe = () => {};
@@ -115,7 +117,7 @@ function install(w: World, opts: Record<string, unknown> = {}) {
   });
   vi.stubGlobal('IntersectionObserver', w.fakeIO as unknown);
   vi.stubGlobal('PerformanceObserver', w.fakePO as unknown);
-  w.win.op = (...args: unknown[]) => void w.events.push(args);
+  w.win.op = (...args: unknown[]) => void w.events.push(args as unknown as Ev);
   mockNow(w);
   return initEngagement({ site: 'lifelog', ...(opts as Record<string, unknown>) });
 }
@@ -405,7 +407,7 @@ describe('initEngagement — desligamento', () => {
     });
     vi.stubGlobal('IntersectionObserver', undefined);
     vi.stubGlobal('PerformanceObserver', undefined);
-    w.win.op = (...args: unknown[]) => void w.events.push(args);
+    w.win.op = (...args: unknown[]) => void w.events.push(args as unknown as Ev);
     mockNow(w);
 
     const cleanup = initEngagement({ site: 'lifelog' });
@@ -434,7 +436,7 @@ describe('initEngagement — desligamento', () => {
     });
     vi.stubGlobal('IntersectionObserver', undefined);
     vi.stubGlobal('PerformanceObserver', w.fakePO as unknown);
-    w.win.op = (...args: unknown[]) => void w.events.push(args);
+    w.win.op = (...args: unknown[]) => void w.events.push(args as unknown as Ev);
     mockNow(w);
 
     const cleanup = initEngagement({

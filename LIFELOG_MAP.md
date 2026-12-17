@@ -245,7 +245,7 @@ Fallback:      String.includes() se CDN falhar
 ```
 Script:        ~/.hermes/scripts/lifelog-backup.sh
 Cron:          Backup LifeLog (diário) — 02:00 BRT
-Destino:       /mnt/f/Samuel Backup/backups/lifelog/
+Destino:       /home/samuel/backups/lifelog/ (F: aposentado na migração Linux)
 Rotação:       7 backups
 Tamanho:       ~25MB compactado
 Exclui:        node_modules, .astro, dist, .git, .vercel, demos
