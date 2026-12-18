@@ -1,0 +1,41 @@
+---
+title: "Capivara: an independent hub with Mission Control inside"
+description: "The week Capivara stopped depending on Dogwalk, got its own Mission Control, and removed broken configuration traces."
+date: 2026-12-18
+pubDate: 2026-12-18
+project: capivara
+tags: [capivara, refactoring, frontend, ci, seguranca]
+icon: "🐷"
+cover: /covers/capivara-hub-independente-e-mission-control-2026-12-18.webp
+featured: false
+hidden: true
+lang: en
+---
+
+Capivara was born close to Dogwalk, but that proximity started to create friction. Every navigation, deploy, or auth change raised the same question: does this belong to the personal hub or to the pet-walking product? When the answer was fuzzy, the code became fuzzy too. This week's fix was to separate responsibilities without creating a new maze of domains.
+
+The first move is in commit `fa28be4` (`refactor: capivara como hub independente (sem Dogwalk)`). It was not a cosmetic rename. Capivara started to be treated as its own hub, with identity and flow separated from Dogwalk. That reduces coupling: a change in the personal panel no longer needs to carry marketplace context, and the reverse is also safer.
+
+Once the hub stood on its own, operations needed a practical home. Commit `7d76273` (`feat: Mission Control no hub capivara`) added Mission Control inside Capivara itself. Instead of relying on a separate domain to track operations, the panel gained a central place. The next adjustment, `73c3bf5` (`fix: MC dentro do capivara (sem domínio separado)`), closed the remaining edge: Mission Control had to live inside Capivara, not merely near it.
+
+```ts
+// structure decision: operational resource inside the hub
+const routes = [
+  { path: "/", label: "Hub" },
+  { path: "/mission-control", label: "Mission Control" },
+];
+```
+
+The snippet is small, but it captures the decision: operations and hub share the same product, with explicit navigation. The value is not the component itself; it is avoiding a second surface with separate deploy, auth, and observability concerns.
+
+The cleanup also covered maintenance work that usually stays invisible. Commit `ebb09b9` (`chore(deps): atualiza vite/eslint e corrige auditoria (1 vuln moderate restante)`) updated build and lint dependencies and recorded the audit state honestly: one moderate vulnerability was still left. That is not a slide-friendly "zero vulnerabilities" claim; it is a real state measured by the audit command. In the same direction, `6260ced` (`ci(security): gitleaks OSS sem licenca paga`) adjusted the security CI to use gitleaks OSS without depending on a paid license, keeping the check active without blocking the pipeline on a commercial requirement.
+
+This kind of maintenance looks bureaucratic until it causes delay. When dependency audits break or a secret scanner requires a license that is not part of the flow, CI fails because of infrastructure, not because of code. The gitleaks OSS adjustment keeps the original goal: inspect versioned files and history for exposed secrets. The operational gain is simple: the check keeps running in the repository without needing a commercial key for the baseline.
+
+It is also worth noting what the refactor did not try to do. Commit `fa28be4` did not promise to rewrite all of Capivara; it cut the conceptual coupling with Dogwalk. That matters because oversized refactors often mix cleanup with product changes. The criterion here was simpler: the personal hub needed to exist on its own, and Mission Control needed to fit inside that boundary. The rest of the product can evolve later, but now with a clearer map.
+
+There was also an uncomfortable but necessary cleanup: `d19376c` (`chore: remove symlink quebrado .hermes/AGENTS.md (apontava para /root/.hermes/AGENTS.md)`). A broken symlink does not break the app, but it creates noise: someone opens the repository, follows a reference, and lands on a dead path. In projects that grow in layers, this kind of residue becomes a trap for the next diagnosis.
+
+The practical result is a more direct Capivara. The hub has its own identity, Mission Control lives where it makes sense, security CI keeps running in OSS mode, and dependencies are closer to the current state. The important point was to reduce ambiguity: fewer implicit domains, fewer broken references, fewer assumptions about where each part should live.
+
+The next step is to handle the moderate vulnerability still reported by the audit and add a small navigation test to make sure Mission Control remains reachable inside the hub after route changes.
