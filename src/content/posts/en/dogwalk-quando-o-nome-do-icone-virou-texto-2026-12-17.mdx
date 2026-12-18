@@ -1,0 +1,40 @@
+---
+title: "Dogwalk: when the icon name leaked into the UI"
+description: "A small interface glitch showed how visual components can leak implementation details when fallbacks are not handled."
+date: 2026-12-17
+pubDate: 2026-12-17
+project: dogwalk
+tags: [dogwalk, frontend, ux, react, debugging]
+icon: "🐶"
+cover: /covers/dogwalk-quando-o-nome-do-icone-virou-texto-2026-12-17.webp
+featured: false
+hidden: true
+lang: en
+---
+
+In an interface, an icon is a visual shortcut. Users look, understand, and move on. But Dogwalk hit a kind of bug that breaks trust without crashing the app: instead of rendering the icon, the screen showed its internal name as plain text. The result looked odd and noisy, especially in areas meant to feel careful, such as profile, notifications, and stats.
+
+The issue appeared in different components. Commit `ad5528c5` (`fix(ux): AppIcon nos 4 slots que vazavam nome de ícone como texto (WalkerStats, NotificationSettings, ProfileHeader, ProfileStats)`) fixed four places where the icon name leaked into the UI. The same pattern showed up elsewhere, and commit `a280848d` (`fix(ux): AppIcon em 12 slots que vazavam nome de ícone como texto + 1 slot vazio`) expanded the fix to twelve slots and also closed a case where the icon space was simply empty.
+
+Then came a finishing pass. Commit `03eeed5b` (`fix(ux): fecha slots de icone vazios/vazando no chat, permissoes e system cards`) cleaned up leftovers in chat, permissions, and system cards. The sequence matters: fix the obvious spots first, then sweep the less visited corners of the interface.
+
+```tsx
+// intent: render the icon, never the internal identifier
+function AppIcon({ name, className }: { name: string; className?: string }) {
+  const Icon = icons[name as keyof typeof icons];
+  if (!Icon) return null;
+  return <Icon className={className} aria-hidden="true" />;
+}
+```
+
+The snippet above captures the interface decision: when an icon cannot be resolved, the component should not spit the identifier onto the screen. Rendering `null` is less distracting than showing `paw`, `bell`, or any other internal name to someone who just wanted to understand a button. In UX terms, controlled visual silence is better than an implementation leak.
+
+This kind of bug often survives review because it does not break the build, fail tests, or block the main flow. The page still loads. The button still clicks. Even so, the interface loses clarity. In a service product, where users are deciding something sensitive like a walk or an account setting, every bit of visual noise adds doubt.
+
+It is also a good example of component debt. When icon mapping is spread out and each screen resolves names differently, the system gains many failure points. By concentrating the decision in `AppIcon`, the fix stops being "replace a string here" and becomes "define the component contract." The contract is simple: input is a known name; output is a valid icon or nothing.
+
+There is an accessibility detail in that choice too. Decorative icons do not need to be announced as text when the button label already exists. That is why `aria-hidden="true"` makes sense in the example: the icon reinforces meaning visually without adding noise for assistive reading. The opposite — leaking the technical icon name — is worse in both worlds: confusing for sighted users and noisy for assistive technology.
+
+The trail of commits shows the fix was handled as a pattern, not a one-off accident. There were three follow-up changes with different scopes (`WalkerStats, NotificationSettings, ProfileHeader, ProfileStats`, then 12 slots, then chat/permissions/system cards). That means the team looked for the pattern instead of only erasing the latest symptom.
+
+The natural next step is regression protection. A render test for `AppIcon` with an invalid name and a search for literal icon names in key screens would catch this leak before deploy. Good UI is not only what works; it is also what does not expose the names of its parts when one part is missing.

@@ -1,0 +1,40 @@
+---
+title: "Dogwalk: quando o nome do ícone virou texto na tela"
+description: "Um detalhe pequeno de interface mostrou como componentes visuais podem vazar implementação quando o fallback não é tratado."
+date: 2026-12-17
+pubDate: 2026-12-17
+project: dogwalk
+tags: [dogwalk, frontend, ux, react, debugging]
+icon: "🐶"
+cover: /covers/dogwalk-quando-o-nome-do-icone-virou-texto-2026-12-17.webp
+featured: false
+hidden: true
+lang: pt
+---
+
+Em uma interface, ícone é atalho visual. O usuário olha, entende e segue. Mas no Dogwalk apareceu um tipo de erro que quebra essa confiança sem derrubar a aplicação: em vez de desenhar o ícone, a tela mostrava o nome interno dele como texto. O resultado era estranho e ruidoso, principalmente em áreas que deveriam transmitir cuidado, como perfil, notificações e estatísticas.
+
+O problema ficou visível em componentes diferentes. O commit `ad5528c5` (`fix(ux): AppIcon nos 4 slots que vazavam nome de ícone como texto (WalkerStats, NotificationSettings, ProfileHeader, ProfileStats)`) corrigiu quatro pontos em que o nome do ícone escapava para a interface. O padrão se repetiu em outros lugares, e o commit `a280848d` (`fix(ux): AppIcon em 12 slots que vazavam nome de ícone como texto + 1 slot vazio`) ampliou a correção para doze slots, além de fechar um caso em que o espaço do ícone ficava vazio.
+
+Depois veio uma passada de acabamento. O commit `03eeed5b` (`fix(ux): fecha slots de icone vazios/vazando no chat, permissoes e system cards`) tratou os resíduos em chat, permissões e cartões de sistema. A sequência importa: primeiro os pontos mais óbvios, depois a varredura pelos cantos menos visitados da interface.
+
+```tsx
+// intenção: renderizar ícone, nunca o identificador interno
+function AppIcon({ name, className }: { name: string; className?: string }) {
+  const Icon = icons[name as keyof typeof icons];
+  if (!Icon) return null;
+  return <Icon className={className} aria-hidden="true" />;
+}
+```
+
+O exemplo acima resume a decisão de interface: quando um ícone não existe ou não pode ser resolvido, o componente não deve cuspir o identificador na tela. Renderizar `null` é menos chamativo do que exibir `paw`, `bell` ou qualquer outro nome interno para quem só queria entender o botão. Em termos de experiência, silêncio visual controlado é melhor que vazamento de implementação.
+
+Esse tipo de bug costuma passar em revisão porque não quebra build, não derruba teste e não impede o fluxo principal. A página continua carregando. O botão continua clicando. Ainda assim, a interface perde clareza. Em produto de serviço, onde o usuário já está decidindo algo sensível como um passeio ou uma configuração de conta, cada ruído visual aumenta a dúvida.
+
+Também é um bom exemplo de dívida de componente. Quando o mapeamento de ícones fica espalhado e cada tela resolve o nome de um jeito, o sistema ganha vários pontos de falha. Ao concentrar a decisão em `AppIcon`, a correção deixa de ser "trocar uma string aqui" e passa a ser "definir o contrato do componente". O contrato é simples: entrada é um nome conhecido; saída é um ícone válido ou nada.
+
+Há ainda um detalhe de acessibilidade embutido nessa escolha. Ícones decorativos não precisam ser anunciados como conteúdo textual quando o rótulo do botão já existe. Por isso o `aria-hidden="true"` faz sentido no exemplo: o ícone reforça visualmente, mas não cria ruído para leitura assistiva. O oposto — deixar vazar o nome técnico do ícone — é pior nos dois mundos: confunde quem vê e confunde quem navega por tecnologia assistiva.
+
+A evidência de que a correção foi tratada como série, não como acidente isolado, está na própria trilha de commits. Foram três mudanças seguidas, com escopos diferentes (`WalkerStats, NotificationSettings, ProfileHeader, ProfileStats`, depois 12 slots, depois chat/permissões/system cards). Isso mostra que o time parou para procurar o padrão, não apenas apagar o sintoma mais recente.
+
+O próximo passo natural é evitar regressão. Um teste de renderização para `AppIcon` com nome inválido e uma busca por textos literais de ícones nas telas principais pegariam esse vazamento antes do deploy. Interface boa não é só a que funciona; é a que não expõe o nome das peças quando uma peça falta.
