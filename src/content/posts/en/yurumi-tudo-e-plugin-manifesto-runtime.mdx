@@ -1,0 +1,68 @@
+---
+title: "Yurumi: everything became a plugin, and the core shrank"
+description: "How Yurumi went from 54 scattered flags to a plugin registry with runtime on/off toggle, without restarting the process."
+category: samuel-projects
+date: 2026-12-18 13:48:00 -03:00
+pubDate: 2026-12-19 00:00:00 -03:00
+project: yurumi
+tags: [yurumi, architecture, infrastructure, performance]
+icon: "🧩"
+cover: /covers/yurumi-tudo-e-plugin-manifesto-runtime.webp
+featured: false
+hidden: true
+lang: en
+---
+
+## Introduction
+
+At the end of 2026, Yurumi was carrying a hidden size problem: 54 flags scattered in `features.py`, with about forty gates spread across the code. Any capability, search, graph, tasks, A2A, was on or off through a static switch. To change a behavior you had to restart the process, and each change wiped the in-memory state. Yurumi's memory and agent-to-agent hub worked, but they could not be trimmed while running. It was the opposite of what the project promised: a local-first memory layer the user could shape without bringing anything down.
+
+## What happened
+
+Between December 16 and 18, the owner recorded the decision to turn everything into a plugin and published phases A, B, and C of the roadmap (`docs/2026-12-16-independencia-e-plugins-roadmap.md`). The work landed in these commits:
+
+- `9426997` (12/17 12:24): HTTP route gate + dynamic MCP cross-process middleware, 6 files, 212 lines added, 9 removed.
+- `f865cb8` (12/17 14:35): per-plugin job gate and hook/ingest mapping, 5 files, 98 lines added.
+- `f0977a0` (12/18 13:48): docs, phase C manifest and memory plugin.
+
+The numbers help measure the scale of the change. Yurumi stores about 913 thousand vector points in the `yurumi_*` collections, about 434 thousand with the `bge` 384-dimension vector. The MCP server listed 171 tools. The isolated core test (Phase A.1) ran SQLite offline with init at 0.016 s, add at 0.366 s and search at 0.009 s, with `MemoryMax` of 1500 MB.
+
+There was also a real accident that shaped the path. In the isolated HTTP proof (A.2), the `/v1/agents` endpoint returned 138 production agents and health read the production `write_outbox`. Cause: 25 files in `core/` ignored the `YURUMI_HOME` variable and read fixed paths under `~/.yurumi`. The fix touched 30 paths to honor `YURUMI_HOME`, with fallback unchanged, and the test suite went green. After the fix, `/v1/agents` returned only the standalone agent (`count = 1`).
+
+## How it was solved
+
+The solution was a plugin registry (`core/plugin_registry.py`) with prefix-based manifests: each capability declares name, category, version, default, dependencies and contributions (MCP tools, HTTP routes, jobs, hooks, data). State lives in `plugins.json` (or `YURUMI_PLUGINS_STATE`), written atomically, with everything ACTIVE by default so compatibility is not broken.
+
+```yaml
+# plugin/yurumi/manifests/yurumi.json (schema 1, Phase C)
+plugins:
+  - name: memoria
+    category: memory
+    tools: [yurumi_search, yurumi_ask, yurumi_add]
+    routes: [/v1/memories, /v1/search, /v1/ask]
+    jobs: [soft_prune, sleep]
+  - name: coordination
+    tools: [yurumi_agents_list, yurumi_groups_list, yurumi_coordinate]
+  - name: scheduler
+    tools: [yurumi_f7_run, yurumi_ledger_query, yurumi_loop_status]
+```
+
+In MCP, the server applies state at boot and exposes `yurumi_plugin_list` and `yurumi_plugin_toggle`, using `FastMCP.disable/enable`: the tool disappears from `tools/list` and direct calls are blocked immediately, without restarting. The real proof ran offline with isolated `YURUMI_HOME`: 173 tools, disabling `tasks_board` (12 hidden) drops to 161, calling `yurumi_board_create` returns `Unknown tool`, re-enabling returns to 173 and creates the task, all in 2.58 s, without restarting the process.
+
+In HTTP, a `PluginStateMiddleware` reads `plugins.json` on every request (cross-process, no restart) and maps about 50 route prefixes to plugins via `plugin_da_rota`. When a plugin is disabled, the route returns 404 with the plugin name. Endpoints `GET /v1/plugins` and `POST /v1/plugins/toggle` (admin) exist, with persisted state and immediate effect. Two MCP stdio servers sharing the same `plugins.json` proved the cross-process behavior: disabling on A reflects on B without restart.
+
+Phase B also migrated the 54 old flags from `features.py` into the same registry (`origem: features`) and created the job gate: `plugin_da_job` and `job_pode_rodar` map about eleven orchestrator jobs (`skills_sync`, `codegraph`, `a2a_eval`, `work_scan`, `md_watch`, `obsidian`, `feedback_resolver`, `soft_prune`, `sleep` and others) to plugins. A job from a disabled plugin does not run and records `job_skip_plugin` in the oplog. The `/v1/hook` hook was mapped to the `ingest` plugin.
+
+A collision with the marketplace: both used the same `plugins.json`, which could erase third-party plugins when enabling or disabling one. It was resolved by writing the registry to `plugin_registry.json` (or `YURUMI_PLUGINS_STATE`) and leaving the marketplace as owner of `plugins.json`.
+
+In Phase C, the core shrank to only `yurumi_self`. Domain packs were born: `memoria` (search, ask, add, notes, history, compact, drift), `coordination` (agents, groups, coordination, recovery) and `scheduler` (`f7_run`, `ledger_query`, `loop_status`). Each pack has a declarative manifest in `plugin/yurumi/manifests/yurumi.json`, with a mirror at `~/.hermes/plugins/yurumi/manifests/yurumi.json`.
+
+## What changes
+
+The user can enable or disable any Yurumi capability at any time, without restarting, without losing data, and without editing a config file by hand. Each disable is recorded in the oplog audit trail. The effect is immediate in MCP and HTTP, and replicates across processes sharing the same plugin state.
+
+For whoever hosts Yurumi, this means they can run only what they need, memory and search without the task board, or vice versa, and still expose everything over HTTP and MCP with the same behavior. The minimal core reduces the attack surface and speeds up cold start.
+
+## Next step
+
+Phase C continues migrating the remaining modules into declarative packs (`storage`, `graph`, `skills/wiki`, `ops`, `security/vault`, `connectors`, `marketplace`). Phase D evaluates an embeddings model change only with a recall test and an incremental reindexation plan, today you do not swap weights silently with nearly a million points indexed. Phase E, last, turns Asana-style features (boards, comments, automations, reports) into plugins with no external dependency in the core.
