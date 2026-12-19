@@ -1,0 +1,62 @@
+---
+title: "When zram stopped writing swap: the resident-limit that froze the host"
+description: "The host started thrashing, load climbed to 28, and cron jobs failed. The cause was zram hitting its resident-limit and refusing to write swap. Immediate fix and durable config."
+category: samuel-projects
+date: 2026-12-03 10:00:00 -03:00
+pubDate: 2026-12-19 09:30:00 -03:00
+project: descobertas
+tags: [descobertas, infrastructure, memory, monitoring, performance]
+icon: "\U0001F9CA"
+cover: /covers/nova-historia-descobertas-2026-12-19.webp
+featured: false
+hidden: true
+lang: 'en'
+---
+
+## The day swap stopped being swap
+
+In the first week of December the host began to behave strangely. Cron jobs exited with errors, load average climbed to 28 and 34, and any disk task hung for long seconds. It was not one specific process consuming the CPU: the whole system was waiting on something.
+
+What was missing was space to write to swap.
+
+The host uses two zram devices (zram0 and zram1), about 25 GiB each, with priority 100, plus a swapfile on disk as fallback. Compression is zstd. Until then, zram was configured with a `zram-resident-limit` of `ram / 5` per device, about 4.98 GiB each. That limit exists to prevent zram from consuming all RAM and triggering the OOM killer.
+
+On December 3rd, that limit burst on both devices. Zram started refusing to write swap with the message `Write-error on swap-device`, hundreds of times per hour. Since swap would no longer accept pages, the kernel began frantically paging between the scarce RAM and the disk swapfile — thrashing. Load jumped to 28 to 34, CI runs passed 79 minutes, and cron jobs started failing in cascade.
+
+The first visible symptom was in the swap logs: `mm_stat` showed `mem_used` pinned to `mem_limit` on the zram devices. Swap was not full for lack of total space — it was blocked by the resident limit.
+
+Diagnosis took a while because the symptom looked like something else. Cron jobs failed with network timeouts, the site build took twice as long, and the metrics panel showed CPU nearly idle while load rose. The opposite of what you would expect: not a lack of CPU, but no place to write swap. Only by looking at `/proc/swaps` and the zram `mm_stat` did it become clear the bottleneck was the resident limit, not raw capacity.
+
+## The fix: immediate relief and durable config
+
+The fix had two parts. First, an immediate adjustment to stop thrashing without rebooting the host, raising each device's write limit to 8 GiB:
+
+```
+sudo tee /sys/block/zram0/mem_limit 8589934592
+sudo tee /sys/block/zram1/mem_limit 8589934592
+```
+
+From midnight on, the write-error counter dropped to zero and has stayed there ever since.
+
+Second, a durable change in `/etc/systemd/zram-generator.conf`, which now uses `ram / 3` as `zram-resident-limit` per device, with `zstd` compression and priority 100:
+
+```
+zram-size = 25600
+zram-resident-limit = ram / 3
+compression-algorithm = zstd
+swap-priority = 100
+```
+
+The `ram / 3` rule applies on next boot. The `mem_limit` adjustment works until reboot, so together they cover short and long term.
+
+## What this changes
+
+Before the adjustment, the host lived on the edge: 23 GiB of memory with 19 GiB in use, 49 GiB of swap under pressure, and any usage spike pushed zram to its resident limit. Now there is headroom. Memory pressure dropped, cron jobs stopped failing for lack of swap, and load returned to normal levels.
+
+Before, any usage spike — a test suite, an Astro build, the Security Hunter scan — pushed zram to the limit and the host started thrashing. After the fix, the same spike consumes memory without exhausting swap. Zram went back to being a buffer, not a failure trigger.
+
+The lesson is that a resident limit set too low turns zram from relief into a bottleneck: it protects RAM, but only up to the point where swap stops being reliable.
+
+## Next step
+
+The blind spot remains the lack of an alert. `mm_stat` shows `mem_used` creeping up to `mem_limit`, but nobody is warned before the freeze. The next step is to create an alert that fires when zram writes approach the resident limit, so it can be fixed before the host starts thrashing.
