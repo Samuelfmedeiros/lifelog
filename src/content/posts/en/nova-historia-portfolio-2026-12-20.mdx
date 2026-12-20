@@ -1,0 +1,52 @@
+---
+title: "The portfolio became an indexable machine: llms.txt, blog covers and AA contrast"
+description: "llms.txt for AI agents, same-origin blog covers, AA contrast token and IndexNow active. 268 tests back the Next.js 16 stack."
+category: samuel-projects
+date: 2026-12-20 08:00:00 -03:00
+pubDate: 2026-12-20 08:00:00 -03:00
+project: portfolio
+tags: [portfolio, nextjs, react, contrast, blog, llm]
+icon: "🚀"
+cover: /covers/nova-historia-portfolio-2026-12-20.webp
+featured: false
+hidden: true
+lang: en
+---
+
+## The portfolio that stopped being just beautiful
+
+In August 2026 the portfolio was already a spaceship: multi-layer parallax, SVG cockpit, five mini-games, a terminal with fifteen commands and full PT/EN i18n. It had 529 commits and 218 tests. The problem: a beautiful showcase is useless if nobody finds it — and if those who find it cannot read the buttons in the light theme.
+
+Between August and December 2026 the portfolio changed phase. It was not a visual restructuring; it was a set of fixes that made the site indexable, accessible and readable for machines and people.
+
+## What happened since August
+
+Four fronts advanced in the portfolio repository:
+
+**1. llms.txt for AI agents** — commit `a0fc96b`, December 14, 2026. The `public/llms.txt` file is an index for AI agents: it lists featured projects (`/projects/`, `/games/`), the CV PDFs and the citation rules. The rule is written in the file itself: contact data and stack come from the site's own pages and the CV PDFs; do not invent skills outside them.
+
+**2. Blog covers from the same origin** — commits `c593658` (December 13), `8ea9fe2` (December 14) and `71cdef2` (December 16). LifeLog covers are now served by the internal route `/api/covers-blog`, with COEP/CORP headers. Before, Cloudflare's same-site layer returned 1010 and covers arrived in production with `naturalWidth=0` — an empty card. Staging measured 2100 of natural width after the fix.
+
+**3. AA contrast with a deterministic token** — merge `c848127`, December 7, 2026, result of the portfolio's Roger campaign. The "View Projects" CTA in the light theme measured 4.32:1, below the 4.5:1 minimum required by WCAG AA. The token `--accent-readable` was created in `globals.css`: it keeps the accent pure in dark mode and mixes 80% of the accent with the theme slate via `color-mix` in light mode. Result measured in a real browser: 5.22:1. The same round covered the NÍVEL label, the Date tag and the skill category badge (10.91:1 in dark, 6.69:1 in light).
+
+**4. Tests, payments and IndexNow** — December 4, 2026. Fifty-seven new tests in four modules without coverage (`profileData`, consulting, `images`, `deviceTier`), totaling 268 tests in the repository. The Stripe and Mercado Pago payment links received `trim()` before becoming `href` — a space in `env` left an active button leading nowhere (`!!"   "` is `true`). The IndexNow job now injects `secrets.INDEXNOW_KEY`, unblocking the SEO gate. Also on December 4: the mobile hero TypeWriter stopped showing "Desenv|" in the middle of typing — it now reveals word by word, with regression proof in unit and E2E tests.
+
+## How it was solved
+
+The technical detail worth highlighting is the contrast token:
+
+```css
+--accent-readable: color-mix(in srgb, var(--accent) 80%, var(--slate-light));
+```
+
+In the light theme, the hero CTA uses `--accent-readable` instead of the pure accent. The e2e measures contrast in-page on both themes and breaks if someone swaps the token for a value that does not pass AA. It is a test with a real assertion, not a heuristic: with the pre-fix value the test fails (4.32:1), with the cure it passes in both themes.
+
+The llms.txt is a simple static file, but with a business rule written inside: do not invent skills outside the CVs and the site's own pages.
+
+## What this changes
+
+The portfolio stopped being just a visual gallery. An AI agent reading `llms.txt` cites projects and CVs with the right data. Blog covers load in production. Anyone browsing the light theme reads the buttons without effort. Google is notified of new pages via IndexNow. And 268 tests prevent a UI change from breaking what already works.
+
+## Next step
+
+Keep `llms.txt` updated whenever a new project enters `/projects/`, and run the contrast test on every theme change. The portfolio remains a showcase — now a showcase that is found, read and accessible.

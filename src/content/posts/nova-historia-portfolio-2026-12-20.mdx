@@ -1,0 +1,52 @@
+---
+title: "O portfólio virou máquina indexável: llms.txt, capas do blog e contraste AA"
+description: "llms.txt para agentes de IA, capas do blog em mesma origem, contraste AA com token determinístico e IndexNow ativo. 268 testes seguram o Next.js 16."
+category: samuel-projects
+date: 2026-12-20 08:00:00 -03:00
+pubDate: 2026-12-20 08:00:00 -03:00
+project: portfolio
+tags: [portfolio, nextjs, react, contrast, blog, llm]
+icon: "🚀"
+cover: /covers/nova-historia-portfolio-2026-12-20.webp
+featured: false
+hidden: true
+lang: pt
+---
+
+## O portfólio que deixou de ser só bonito
+
+Em agosto de 2026 o portfólio já era uma nave espacial: parallax multicamada, cockpit SVG, cinco mini-games, terminal com quinze comandos e i18n completo. Tinha 529 commits e 218 testes. O problema é que uma vitrine bonita não adianta se ninguém a encontra — e se quem a encontra não consegue ler os botões no tema claro.
+
+Entre agosto e dezembro de 2026 o portfólio mudou de fase. Não foi uma reestruturação de visual; foi um conjunto de correções que tornaram o site indexável, acessível e legível para máquinas e pessoas.
+
+## O que aconteceu desde agosto
+
+Quatro frentes avançaram no repositório do portfólio:
+
+**1. llms.txt para agentes de IA** — commit `a0fc96b`, 14 de dezembro de 2026. O arquivo `public/llms.txt` é um índice para agentes de IA: lista projetos em destaque (`/projects/`, `/games/`), os currículos em PDF e as regras de citação. A regra está escrita no próprio arquivo: dados de contato e stack vêm das páginas do site e dos PDFs de currículo; não se inventa habilidade fora deles.
+
+**2. Capas do blog em mesma origem** — commits `c593658` (13/12), `8ea9fe2` (14/12) e `71cdef2` (16/12). As capas do LifeLog passaram a ser servidas pela rota interna `/api/covers-blog`, com headers COEP/CORP. Antes, a camada same-site do Cloudflare devolvia 1010 e as capas chegavam em produção com `naturalWidth=0` — card vazio. O staging mediu 2100 de largura natural após a cura.
+
+**3. Contraste AA com token determinístico** — merge `c848127`, 7 de dezembro de 2026, resultado da campanha Roger do portfólio. O CTA "Ver Projetos" no tema claro media 4.32:1, abaixo do mínimo de 4.5:1 exigido pelo WCAG AA. Criou-se o token `--accent-readable` em `globals.css`: no escuro mantém o accent puro; no claro mistura 80% do accent com o slate do tema via `color-mix`. Resultado medido no navegador real: 5.22:1. A mesma rodada cobriu o rótulo NÍVEL, a tag Data e o badge de categoria de skill (10.91:1 no escuro, 6.69:1 no claro).
+
+**4. Testes, pagamentos e IndexNow** — 4 de dezembro de 2026. Cinquenta e sete testes novos em quatro módulos sem cobertura (`profileData`, consulting, `images`, `deviceTier`), totalizando 268 testes no repositório. Os links de pagamento Stripe e Mercado Pago receberam `trim()` antes de virar `href` — um espaço no `env` deixava um botão ativo que levava a lugar nenhum (`!!"   "` é `true`). O job do IndexNow passou a injetar `secrets.INDEXNOW_KEY`, travando o gate de SEO. Também de 4 de dezembro: o TypeWriter do hero para móvel parou de mostrar "Desenv|" no meio da digitação — agora revela palavra por palavra, com prova de regressão em testes de unidade e E2E.
+
+## Como foi resolvido
+
+O detalhe técnico que merece destaque é o token de contraste:
+
+```css
+--accent-readable: color-mix(in srgb, var(--accent) 80%, var(--slate-claro));
+```
+
+No tema claro, o CTA do hero usa `--accent-readable` em vez do accent puro. O e2e mede o contraste in-page nos dois temas e quebra se alguém trocar o token por um valor que não passe AA. É um teste com assert de verdade, não heurística: com o valor pré-fix o teste falha (4.32:1), com a cura passa nos dois temas.
+
+O llms.txt é um arquivo estático simples, mas com regra de negócio escrita dentro: não inventar habilidades fora dos currículos e das páginas do próprio site.
+
+## O que isso muda
+
+O portfólio deixou de ser só uma galeria visual. Um agente de IA que ler o `llms.txt` cita projetos e currículos com os dados corretos. As capas do blog carregam em produção. Quem navega no tema claro lê os botões sem esforço. O Google é avisado de páginas novas pelo IndexNow. E 268 testes impedem que uma mudança de UI quebre o que já funciona.
+
+## Próximo passo
+
+Manter o `llms.txt` atualizado sempre que um projeto novo entrar em `/projects/`, e rodar o teste de contraste a cada mudança de tema. O portfólio segue como vitrine — agora uma vitrine que é encontrada, lida e acessível.
