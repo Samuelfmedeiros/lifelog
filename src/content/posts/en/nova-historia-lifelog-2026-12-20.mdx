@@ -1,0 +1,49 @@
+---
+title: "The cape that passed the gate"
+description: "How LifeLog keeps dark or white covers out of /ocultos — pixel gate, Cloudflare Workers AI route, and the immutable-cache lesson."
+category: samuel-projects
+date: 2026-12-20 12:00:00 -03:00
+pubDate: 2026-12-20 12:00:00 -03:00
+project: lifelog
+tags: [lifelog, ai, gate, quality-gate, covers]
+icon: "📖"
+cover: /covers/nova-historia-lifelog-2026-12-20.webp
+featured: false
+hidden: true
+lang: en
+---
+
+LifeLog serves each post cover in 21:9 — 2100×900 pixels — but for months the artwork reaching Samuel's phone was a 1024×1024 square stuck in the CDN cache for a year. When he opened a post and saw the image cropped on the sides, the symptom was visible. Quieter was the opposite: a cover too dark, or with a pure white background, entering the /ocultos queue without anyone noticing until the deploy went live.
+
+## What happened — real facts and commits
+
+**1. The pixel gate** (`scripts/cover_gate.py`, 27/11/2026). The module sets numeric criteria before any cover is saved: 2100×900 dimensions, brightness ≥ 80%, pure-white background ≤ 1% of pixels, and borders (two 40 px columns on the sides) with RGB sum ≥ 120, so no letterbox. Measured on ten example covers: seven passed, three came out too dark or pure white. Before this module, the script accepted the first image returned by the generator.
+
+**2. The generation route** (`scripts/regen-covers-ai.py`). Today the source is Cloudflare Workers AI with model @cf/black-forest-labs/flux-1-schnell, free daily quota. The service accepts no seed or width/height — it always returns 1024×1024 — and is non-deterministic: each call is already a new variant. That's why the gate attempts, controlled by `LIFELOG_COVER_TRIES` (default 3), need no manual seed. If no variant passes, generation fails loudly: "the best of the bad" is never saved. For reference, a PIL render would show brightness around 28 — looks like "no image"; an AI cover is above 130.
+
+**3. Today's post.** At 09:12, today's Post A entered as `nova historia do portfolio (oculto)`: four files, 156 lines, a 29,654-byte cover. Each one passed the same gate before reaching `data/ocultos-data.mjs`.
+
+## How it was solved
+
+The gate is the entry filter. A cover that fails the criteria is neither written nor committed, and the caller decides what to do — the exception is never swallowed silently. When a cover already published needs rework, the rule is to rename the file (`<slug>-v2.webp`) and update `cover:` in both PT and EN frontmatter. The reason is `vercel.json`: `/covers/(.*)` is served with `max-age=31536000, immutable`, so swapping content on the same URL invalidates neither edge nor browser. A new URL forces a new fetch.
+
+The criterion, read straight from the module:
+
+```python
+def passa(m):
+    return (
+        m["dims"] == (2100, 900)
+        and m["brightness"] >= 80.0
+        and m["white"] <= 1.0
+        and m["borda_esq"] >= 120
+        and m["borda_dir"] >= 120
+    )
+```
+
+## What changes and why it matters
+
+The /ocultos queue now receives only valid covers: Samuel never opens a post and sees broken, square, or dark artwork. CI stays green because the gate runs before the build and rejects the bad cover on disk. It was not a broad refactor — it was an entry filter with a number beside every decision.
+
+## Next step
+
+Track the next cover round (Dogwalk 08h, Arachne 12h, Portfolio 16h) and confirm each variant that lands on disk passes the gate before the commit. If any variant fails, the script already fails loudly and writes nothing bad.

@@ -1,0 +1,51 @@
+---
+title: "A capa que passou no gate"
+description: "Como o LifeLog impede capa escura ou branca de entrar no /ocultos — gate de pixels, rota Cloudflare Workers AI e a lição do cache imutável."
+category: samuel-projects
+date: 2026-12-20 12:00:00 -03:00
+pubDate: 2026-12-20 12:00:00 -03:00
+project: lifelog
+tags: [lifelog, ai, gate, quality-gate, covers]
+icon: "📖"
+cover: /covers/nova-historia-lifelog-2026-12-20.webp
+featured: false
+hidden: true
+lang: pt
+---
+
+O LifeLog serve a capa de cada post em 21:9 — 2100×900 pixels — mas por meses a arte que chegava no celular do Samuel era um quadrado 1024×1024 preso no cache do CDN por um ano. Quando ele abriu um post e viu a imagem cortada nas laterais, o sintoma era visível. Mais silencioso era o oposto: uma capa escura demais, ou com fundo branco puro, entrando na fila do /ocultos sem que ninguém notasse até o deploy subir.
+
+## O que aconteceu — fatos e commits reais
+
+**1. O gate de pixels** (`scripts/cover_gate.py`, 27/11/2026). O módulo define critérios numéricos antes de qualquer capa ser gravada: dimensão 2100×900, brilho ≥ 80%, fundo branco ≤ 1% dos pixels, e bordas (duas colunas de 40 px nas laterais) com soma RGB ≥ 120, letra que não fique em letterbox. Medido em dez capas de exemplo: sete passaram, três saíram escuras ou com fundo branco. Antes deste módulo, o script aceitava a primeira imagem que voltava do gerador.
+
+**2. A rota de geração** (`scripts/regen-covers-ai.py`). Hoje a fonte é o Cloudflare Workers AI com o modelo @cf/black-forest-labs/flux-1-schnell, cota gratuita diária. O serviço não aceita seed nem width/height — devolve sempre 1024×1024, e é não-determinístico: cada chamada já é uma variante nova. Por isso as tentativas do gate, controladas por `LIFELOG_COVER_TRIES` (padrão 3), não precisam de seed manual. Se nenhuma variante passar, a geração falha alto: nunca se salva "a melhor das ruins". Para referência, uma capa PIL renderia brilho cerca de 28 — parece "sem imagem"; uma capa AI fica acima de 130.
+
+**3. O post de hoje.** Às 09:12, o Post A do dia entrou como `nova historia do portfolio (oculto)`: quatro arquivos, 156 linhas, capa de 29.654 bytes. Cada um passou pelo mesmo gate antes de chegar ao `data/ocultos-data.mjs`.
+
+## Como foi resolvido
+
+O gate é o filtro da porta de entrada. Uma capa que não passa nos critérios não é gravada nem commitada, e o chamador decide o que fazer — a exceção nunca é engolida em silêncio. Quando é preciso retrabalhar uma capa já publicada, a regra é renomear o arquivo (`<slug>-v2.webp`) e atualizar `cover:` nos frontmatter PT e EN. O motivo é o `vercel.json`: `/covers/(.*)` é servido com `max-age=31536000, immutable`, então trocar o conteúdo na mesma URL não invalida borda nem navegador. URL nova obriga fetch novo.
+
+O critério em código, lido direto do módulo:
+
+```python
+def passa(m):
+    return (
+        m["dims"] == (2100, 900)
+        and m["brightness"] >= 80.0
+        and m["white"] <= 1.0
+        and m["borda_esq"] >= 120
+        and m["borda_dir"] >= 120
+    )
+```
+
+## O que muda e por que importa
+
+O /ocultos passa a receber só capa válida: o Samuel não abre um post e vê arte quebrada, quadrada ou escura. O CI fica verde porque o gate roda antes do build e rejeita a capa ruim ainda no disco. Não foi uma refatoração ampla — foi um filtro de porta de entrada com número ao lado de cada decisão.
+
+A cota diária do Workers AI é outro limite real: esgota e o script retorna 402 sem gerar nada. Quando acontece, o slot do dia fica sem capa e o post continua sem entrar na fila — não há disfarce, não há fallback PIL disfarçado de AI. Cada post novo precisa da sua capa AI gerada no dia, ou não entra.
+
+## Próximo passo
+
+Acompanhar a próxima rodada de capas (Dogwalk 08h, Arachne 12h, Portfolio 16h) e confirmar que cada variante que chegar ao disco passa no gate antes do commit. Se alguma reprovar, o script já falha alto e não grava nada ruim.
