@@ -1,0 +1,48 @@
+---
+title: "Arachne — the annual price gap that charged the monthly plan"
+description: "Scraper, Pro and Enterprise plans for the Arachne API had annual prices on Stripe, but checkout did not charge the annual: it silently fell back to monthly or rejected with 400 no_yearly_price_id. Commit 7d1868f0 closed the gap with annual price IDs and coverage tests."
+category: samuel-projects
+date: 2026-12-20 15:00:00 -03:00
+pubDate: 2026-12-20 16:00:00 -03:00
+project: arachne
+tags: [arachne, stripe, api]
+icon: "🕷️"
+cover: /covers/arachne-precos-anuais-planos-api.webp
+featured: false
+hidden: true
+lang: en
+---
+
+# Arachne — the annual price gap that charged the monthly plan
+
+Arachne sells API access by subscription in three plans — Scraper, Pro and Enterprise — billed via Stripe. The monthly price of each was already wired to checkout. The annual price also existed in the Stripe catalog, but nobody had connected the two sides. A customer who wanted to pay annually found no option: either the system charged monthly without warning, or checkout rejected it.
+
+This is not a UI defect. It is a payment behavior defect, and that makes it dangerous: the customer clicks annual, the screen accepts, the charge happens, and the amount that lands on the invoice is the monthly plan's. The error only shows up later, in reconciliation, when it is too late to refund.
+
+## What was missing
+
+On 2026-12-16, two commits exposed the defect. Commit `7d1868f0` shows that `api/app/settings.py` had no `stripe_api_price_*_yearly` nor the environment aliases `ARACHNE_STRIPE_API_PRICE_*_YEARLY`. Without them, the `POST /create-checkout-api-key` endpoint did not know which annual price ID to use for Scraper, Pro or Enterprise.
+
+When the front requested annual, two paths went wrong. In the first, the code fell back to monthly silently: the customer was charged the monthly plan amount while believing they had contracted annual. In the second, checkout returned HTTP 400 with code `no_yearly_price_id`, with no explicit fallback and no guidance for the front. The `GET /api/stripe/config-api` endpoint, which the front uses to let the customer choose the period, did not return `price_id_api_*_yearly`, so the UI could not even render the annual toggle.
+
+The consequence went beyond the amount charged. An annual price that exists in Stripe but never reaches checkout is, for the customer, a plan that is not for sale. The team lost the upfront recurring revenue that an annual plan brings, and the customer had no way to commit for a year — all because a settings file lacked three lines mapping the prices.
+
+## How it was fixed
+
+The commit added the three annual prices to settings with their environment aliases. Now annual checkout charges the annual price of each plan, and if the annual price is not configured it returns 400 `no_yearly_price_id` — it never charges monthly in silence. `GET /api/stripe/config-api` passes `price_id_api_*_yearly` so the front can choose the period.
+
+```python
+stripe_api_price_scraper_yearly = env("ARACHNE_STRIPE_API_PRICE_SCRAPER_YEARLY")
+stripe_api_price_pro_yearly = env("ARACHNE_STRIPE_API_PRICE_PRO_YEARLY")
+stripe_api_price_enterprise_yearly = env("ARACHNE_STRIPE_API_PRICE_ENTERPRISE_YEARLY")
+```
+
+Commit `d6f30fb4` created `api/tests/test_api_plans_precos_stripe.py` (48 lines) covering annual checkout for Pro and Enterprise charging the annual price, non-recurring annual price using `payment` mode and recurring using `subscription`, plus mode tracking on the Stripe double. 50 insertions and 6 deletions across settings, Stripe routes and torrent routes.
+
+## What changes from now on
+
+The customer can actually buy annual; there is no silent charge on the wrong plan; the front exposes the period choice; and the test locks the behavior. For Arachne, which went from scraper to platform with a billing panel, closing this gap means the monthly no longer masks the annual — each plan has its price and its checkout mode declared, and a missing price fails loudly instead of masking the wrong amount.
+
+## Next step
+
+Expose the annual toggle on the checkout front and monitor the 400 `no_yearly_price_id` responses to detect plans without an annual price configured before the customer hits them. If any plan lacks an annual price, checkout fails with a clear message instead of charging monthly by mistake.
