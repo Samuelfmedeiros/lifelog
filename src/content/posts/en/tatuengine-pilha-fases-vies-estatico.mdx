@@ -1,0 +1,42 @@
+---
+title: "Static bias, not prompt reading: the TatuEngine phase pipeline test"
+description: "A session stacked layers onto the generation context to see if it would add useful interference. The language held-out showed the opposite: static affine bias, no reading gain."
+category: samuel-projects
+date: 2026-12-21 08:00:00 -03:00
+pubDate: 2026-12-21 08:00:00 -03:00
+project: tatuengine
+tags: [tatuengine, modelo, aprendizado, decisao]
+icon: "🦔"
+cover: /covers/tatuengine-pilha-fases-vies-estatico.webp
+featured: false
+hidden: true
+lang: 'en'
+---
+
+## The test that found no reading
+
+TatuEngine trains long checkpoints in remote sessions. Each session logs telemetry incrementally in JSONL and, at the end, produces the checkpoint: the file that holds the model state so the next session can resume where it left off. Across these sessions, one verdict repeats. The model runs for hours, emits telemetry, writes checkpoints, but shows no evidence that it reads the prompt. It stays blind.
+
+A few weeks ago we started testing an idea to change that: stack a layer pipeline onto the generation context. The intent was for that pipeline to add useful interference, something that would help the model actually read what is asked of it, instead of returning the same pattern as always. The pipeline stayed on only in experimental mode, opt-in, off by default. The contract was clear: do not mutate hidden nor the SSM KV cache, and run any comparison as A/B paired in the same forward pass.
+
+The test ran last week.
+
+The outcome, in behavioral terms: the phase tests, the ones covering mechanics and stability, keep passing. The pipeline breaks nothing. But the language held-out, the test that decides whether there is a real reading gain, told another story. The pipeline output collapses to a static affine bias before the lm_head. It is not interference computation. It does not hold useful language information. The gain was statistically null or, at worst, negative.
+
+In other words: the pipeline is structurally sound, but it is doing the wrong thing for the problem we want to solve.
+
+## What we decided
+
+We do not turn the pipeline on by default. It was already off, and the decision is now intentional. It is not worth exposing a path that does not lead to prompt reading just because it passes stability tests. The phase tests prove the mechanics work. The language held-out proves whether there is learning. Different questions, and the second is the one that matters for the product.
+
+The transferable lesson applies to any project that trains models. A green stability test is not synonymous with progress on the task. We need a test that measures the task itself: in our case, whether the model reads the prompt. And we let that test decide when a path is ready to be turned on by default.
+
+This changes how we choose what to promote. A path can pass the phase tests and still not serve. The proof that counts is the reading held-out, not the green of the stability test.
+
+## What this changes in practice
+
+It closes a cycle of phase tests. Last week's session showed that the pipeline architecture is solid as a mechanism but empty as a language strategy. We will not build on top of something that passes stability tests and fails the reading held-out. Engineering time is finite. Spending it on a path that does not read the prompt is spending it in the wrong place. Every week we pile layers onto a context that is not read is a week we do not spend on the test that measures reading for real. The opportunity cost is higher than the cost of keeping the pipeline off.
+
+## Next step
+
+Before repeating the A/B test, layer processing must depend on the input wave. Today it ignores phase, amplitude, and direction of the wave; it accumulates resonance across waves without ray traversal. The criterion to move forward is simple: the standard deviation of the static residual between tokens must stop being zero. Until then, the pipeline stays where it is: tested, documented, off. And when input-wave dependence is ready, we repeat the language held-out before any decision to turn it on by default. Without that test, there is no shortcut.

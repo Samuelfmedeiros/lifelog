@@ -1,0 +1,42 @@
+---
+title: "Viés estático, não leitura de prompt: o teste da pilha de fases do TatuEngine"
+description: "Uma sessão empilhou camadas sobre o contexto de geração para ver se adicionaria interferência útil. O held-out de linguagem mostrou o contrário: viés estático afim, sem ganho de leitura."
+category: samuel-projects
+date: 2026-12-21 08:00:00 -03:00
+pubDate: 2026-12-21 08:00:00 -03:00
+project: tatuengine
+tags: [tatuengine, modelo, aprendizado, decisao]
+icon: "🦔"
+cover: /covers/tatuengine-pilha-fases-vies-estatico.webp
+featured: false
+hidden: true
+lang: 'pt'
+---
+
+## O teste que não encontrou leitura
+
+O TatuEngine treina checkpoints longos em sessões remotas. Cada sessão grava telemetria aos poucos, em JSONL incremental, e no fim produz o checkpoint: o arquivo que guarda o estado do modelo para que a próxima sessão continue de onde parou. Durante essas sessões, um veredito se repete. O modelo roda por horas, gera telemetria, grava checkpoints, mas não mostra evidência de que está lendo o prompt. Continua cego.
+
+Há algumas semanas começamos a testar uma ideia para mudar isso. Ligar uma pilha de camadas ao contexto de geração. A intenção era que essa pilha adicionasse interferência útil, algo que ajudasse o modelo a realmente ler o que se pede a ele, em vez de devolver o mesmo padrão de sempre. A pilha ficou ligada apenas em modo experimental, opt-in, desligada por padrão. O contrato era claro: não mutar o hidden nem o KV do SSM, e qualquer comparação feita em A/B pareado no mesmo forward.
+
+O teste aconteceu na semana passada.
+
+O resultado, do ponto de vista do comportamento: os testes de fase, os que cobrem mecânica e estabilidade, continuam passando. A pilha não quebra nada. Mas o held-out de linguagem, o teste que decide se há ganho real de leitura, contou outra história. A saída da pilha se reduz a um viés estático afim antes do lm_head. Não é computação de interferência. Não guarda informação útil de linguagem. O ganho foi estatisticamente nulo ou, no pior caso, negativo.
+
+Em outras palavras: a pilha está estruturalmente correta, mas está fazendo a coisa errada para o problema que queremos resolver.
+
+## O que decidimos com isso
+
+Não ligamos a pilha por default. Ela já vinha desligada, e a decisão agora é intencional. Não vale expor um caminho que não leva à leitura de prompt apenas porque ele passa nos testes de estabilidade. Os testes de fase provam que a mecânica funciona. O held-out de linguagem prova se há aprendizagem. São perguntas diferentes, e a segunda é a que importa para o produto.
+
+A lição transferível vale para qualquer projeto que treina modelo. Um teste de estabilidade verde não é sinônimo de progresso na tarefa. Precisamos de um teste que meça a tarefa de verdade: no nosso caso, se o modelo lê o prompt. E deixar esse teste ditar quando um caminho está pronto para ser ligado por default.
+
+Isso muda como escolhemos o que promover. Um caminho pode passar nos testes de fase e ainda assim não servir. A prova que conta é o held-out de leitura, não o verde do teste de estabilidade.
+
+## O que isso muda na prática
+
+Fecha um ciclo de testes de fase. A sessão da semana passada mostrou que a arquitetura da pilha está sólida como mecanismo, mas vazia como estratégia de linguagem. Não vamos construir em cima de algo que passa nos testes de estabilidade e falha no held-out de leitura. O tempo de engenharia é finito. Gastá-lo em um caminho que não lê o prompt é gastá-lo no lugar errado. Cada semana que passamos empilhando camadas sobre um contexto que não é lido é uma semana que deixamos de gastar no teste que mede a leitura de verdade. O custo de oportunidade aqui é maior do que o custo de manter a pilha desligada.
+
+## Próximo passo
+
+Antes de repetir o teste A/B, o processamento de camadas precisa depender da onda de entrada. Hoje ele ignora fase, amplitude e direção da onda; acumula ressonância através das ondas sem travessia por raio. O critério para seguir em frente é simples: o desvio padrão do resíduo estático entre tokens precisa deixar de ser zero. Até lá, a pilha fica onde está: testada, documentada, desligada. E quando a dependência pela onda de entrada estiver pronta, repetimos o held-out de linguagem antes de qualquer decisão de ligar por default. Sem esse teste, não há atalho.
