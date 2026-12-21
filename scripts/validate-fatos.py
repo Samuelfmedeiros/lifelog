@@ -98,10 +98,15 @@ def _repos() -> list[Path]:
     raizes = [ECOSSISTEMA, Path.home() / "projetos", Path.home() / "repos"]
     vistos = {ROOT.resolve()}
     repos = [ROOT]
-    for base in raizes:
+    # O repo de scripts do ecossistema (`~/.hermes/scripts`) guarda os guards
+    # citados pelos posts de `seguranca` (medido 21/12: commit 739fe95a, do
+    # runner-mem guard, existe la e nao em repo nenhum de projetos/).
+    extras = [Path.home() / ".hermes" / "scripts"]
+    for base in raizes + extras:
         if not base.is_dir():
             continue
-        for d in sorted(base.iterdir()):
+        alvos = sorted(base.iterdir()) if base not in extras else [base]
+        for d in alvos:
             if not (d / ".git").exists():
                 continue
             r = d.resolve()
@@ -306,15 +311,22 @@ def path_exists(rel: str) -> bool:
     pune o autor por descrever trabalho real.
     """
     for repo in repos():
-        if (repo / rel).exists():
-            return True
-        # existiu no historico? git log -- <path> responde mesmo se foi apagado
-        r = subprocess.run(
-            ["git", "-C", str(repo), "log", "--all", "--oneline", "-1", "--", rel],
-            capture_output=True,
-        )
-        if r.returncode == 0 and r.stdout.strip():
-            return True
+        cands = [rel]
+        # `~/.hermes/scripts` e o repo de scripts do ecossistema: um post que
+        # cita `scripts/lifelog-push.sh` fala do arquivo na raiz desse repo
+        # (medido 21/12: post 07/12 era acusado de arquivo inexistente).
+        if repo.name == "scripts" and rel.startswith("scripts/"):
+            cands.append(rel[len("scripts/"):])
+        for cand in cands:
+            if (repo / cand).exists():
+                return True
+            # existiu no historico? git log -- <path> responde mesmo se foi apagado
+            r = subprocess.run(
+                ["git", "-C", str(repo), "log", "--all", "--oneline", "-1", "--", cand],
+                capture_output=True,
+            )
+            if r.returncode == 0 and r.stdout.strip():
+                return True
     return False
 
 
