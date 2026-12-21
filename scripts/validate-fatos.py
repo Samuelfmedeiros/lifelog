@@ -129,14 +129,7 @@ def sha_exists(sha: str) -> bool:
     commit do dogwalk. O que caracteriza fabricacao e o SHA nao existir em
     repo nenhum.
     """
-    for repo in repos():
-        r = subprocess.run(
-            ["git", "-C", str(repo), "cat-file", "-e", sha],
-            capture_output=True,
-        )
-        if r.returncode == 0:
-            return True
-    return False
+    return bool(sha_repos(sha))
 
 
 # Posse do commit citado (21/12/2026, medido 19-20/12): um post com
@@ -171,19 +164,52 @@ def _eh_repo_do_lifelog(repo: Path) -> bool:
 _SHA_OWNERS: dict[str, list[Path]] = {}
 
 
+def _preencher_owners(shas) -> None:
+    """Preenche _SHA_OWNERS para todos os SHAs de uma vez.
+
+    Um `git cat-file --batch-check` por repo (98 repos hoje) em vez de um
+    subprocess por (sha x repo): varredura completa do acervo ficava >4min e
+    estourava timeout (medido 21/12). Saida e uma linha por entrada, na ordem:
+    `<sha-resolvido> <tipo> <tam>` quando existe, `<entrada> missing` quando nao.
+    """
+    faltam = [s for s in dict.fromkeys(shas) if s not in _SHA_OWNERS]
+    if not faltam:
+        return
+    for s in faltam:
+        _SHA_OWNERS[s] = []
+    entrada = "\n".join(faltam) + "\n"
+    for repo in repos():
+        try:
+            r = subprocess.run(
+                ["git", "-C", str(repo), "cat-file", "--batch-check"],
+                input=entrada, capture_output=True, text=True,
+            )
+        except OSError:
+            continue
+        if r.returncode != 0:
+            continue
+        linhas = [l for l in r.stdout.splitlines() if l.strip()]
+        if len(linhas) != len(faltam):
+            # saida inesperada (repo corrompido?): cai no metodo por sha
+            for s in faltam:
+                if not _SHA_OWNERS[s]:
+                    p = subprocess.run(
+                        ["git", "-C", str(repo), "cat-file", "-e", s],
+                        capture_output=True,
+                    )
+                    if p.returncode == 0:
+                        _SHA_OWNERS[s].append(repo)
+            continue
+        for s, linha in zip(faltam, linhas):
+            if not linha.endswith(" missing"):
+                _SHA_OWNERS[s].append(repo)
+
+
 def sha_repos(sha: str) -> list[Path]:
     """Repos do ecossistema onde o SHA existe (cache por execucao)."""
     if sha not in _SHA_OWNERS:
-        achou = []
-        for repo in repos():
-            r = subprocess.run(
-                ["git", "-C", str(repo), "cat-file", "-e", sha],
-                capture_output=True,
-            )
-            if r.returncode == 0:
-                achou.append(repo)
-        _SHA_OWNERS[sha] = achou
-    return _SHA_OWNERS[sha]
+        _preencher_owners([sha])
+    return _SHA_OWNERS.get(sha, [])
 
 
 def shas_in(text: str) -> set[str]:
@@ -436,6 +462,13 @@ def main() -> int:
     if not is_git_repo():
         print(f"[fatos] AVISO: {ROOT} nao e repo git — pulando checagem de commit")
         return 0
+
+    # Posse de todos os SHAs em lote: 1 subprocess por repo (o metodo por sha
+    # x repo levava >4min numa varredura do acervo).
+    _preencher_owners(sorted({
+        s for p in targets
+        for s in shas_in(p.read_text(encoding="utf-8", errors="replace"))
+    }))
 
     total_problems = 0
     for p in targets:
