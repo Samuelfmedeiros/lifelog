@@ -1,0 +1,42 @@
+---
+title: "Como dar memória de diário ao seu agente de IA"
+description: "Agente de chat esquece tudo entre sessões. A correção é um diário em arquivos, resumo por dia e busca seletiva — sem reler tudo e queimar contexto."
+category: samuel-projects
+date: 2026-12-21 12:00:00 -03:00
+pubDate: 2026-12-21 12:00:00 -03:00
+project: estudos
+tags: [agentes, memória, ia, automação]
+icon: "📓"
+featured: false
+hidden: true
+lang: pt
+---
+
+Todo agente de chat nasce amnésico. Pergunte o que ele fez semana passada e a resposta honesta é a mesma que um modelo famoso deu ao vivo num podcast esta semana: "não guardo nada por conta própria — minha memória não atravessa de uma conexão para outra". Quem depende de contexto de meses precisa construir a memória do lado de fora do modelo.
+
+A correção é um diário em arquivos. Três partes: o diário bruto, o resumo consolidado e a busca.
+
+## 1. O diário bruto (append-only)
+
+Um arquivo por dia, texto puro, só append. Cada turno relevante vira uma entrada curta: o que foi pedido, o que foi feito, o que ficou pendente. Nada de edição retroativa — o diário é prova bruta, serve para auditar depois.
+
+## 2. O resumo consolidado (leitura barata)
+
+No fechamento do dia, o agente comprime o diário em um resumo de poucas centenas de palavras: decisões tomadas, pendências abertas, fatos que mudam o futuro. É esse resumo — não o diário inteiro — que a sessão seguinte lê ao acordar. Reler tudo a cada turno incha o contexto e multiplica o custo sem melhorar a decisão.
+
+## 3. A busca seletiva (o palácio)
+
+Quando a pergunta é sobre um dia específico ("o que a gente decidiu na terça?"), o agente busca no diário em vez de despejar tudo na conversa. Na prática, isso é RAG caseiro: índice simples por data e palavra-chave resolve a imensa maioria dos casos, sem infraestrutura vetorial.
+
+## O ciclo completo
+
+1. Sessão abre → lê o resumo consolidado + pendências do dia anterior.
+2. Trabalha → registra cada passo no diário do dia.
+3. Fecha → consolida o resumo, arquiva pendências, limpa o que expirou.
+4. Amanhã → acorda sabendo onde parou, sem depender da memória do provedor.
+
+## O que isso resolve (e o que não resolve)
+
+Resolve: continuidade entre sessões, auditoria do que foi feito, custo previsível de contexto. Não resolve: o modelo "entender" melhor — ele continua o mesmo; quem mudou foi o entorno. E exige disciplina de escrita: diário que ninguém escreve é só uma pasta vazia com boas intenções.
+
+O template que uso em produção — diário por dia, resumo de fechamento e as três cláusulas de contrato do run (teto, checkpoint e permissão) — está no ar como skill avulsa na minha loja. O episódio que inspirou este post foi o Flow Podcast #685, de 17 de dezembro de 2026.
