@@ -217,34 +217,6 @@ def sha_repos(sha: str) -> list[Path]:
     return _SHA_OWNERS.get(sha, [])
 
 
-def shas_in(text: str) -> set[str]:
-    # SHA pinado de action do GitHub nao e commit do repo: sai da conta antes
-    # de qualquer outra checagem.
-    text = ACTION_SHA_RE.sub(" ", text)
-    # 17/11/2026: path de capa carrega hash de conteudo no nome
-    # (`/covers/slug-960d5443.webp`) e o SHA_RE de 7-8 hex casava com ele,
-    # reprovando post correto como "commit fabricado". Path de asset nunca
-    # e commit: sai da conta aqui.
-    text = re.sub(r"covers/[^\s\"\)'<>]+", " ", text)
-    found = set()
-    for m in SHA_RE.finditer(text):
-        s = m.group(0)
-        if s in IGNORE_SHA:
-            continue
-        # Só interessa o que parece SHA de commit: precisa ter ao menos uma
-        # letra entre a-f (senão é número, data, versão ou contagem).
-        if not re.search(r"[a-f]", s):
-            continue
-        # Cor CSS hex com alfa (`#f5a62322`) e hex de 8 digitos precedido de #.
-        # Medido 13/11: `1px solid #f5a62322` virava "commit fabricado" e
-        # reprovava um post correto sobre ajuste de bordas.
-        start = m.start()
-        if start > 0 and text[start - 1] == "#":
-            continue
-        found.add(s)
-    return found
-
-
 # SHA de commit so com digitos (`5589826`, 7-40 digitos): o filtro "precisa ter
 # a-f" acima os descartava — medido 19-20/12/2026: post fabricado citava
 # "o commit `5589826`" (na verdade um commit do proprio lifelog) e passava.
@@ -293,6 +265,13 @@ def _shas_letras(text: str) -> set[str]:
         # reprovava um post correto sobre ajuste de bordas.
         start = m.start()
         if start > 0 and text[start - 1] == "#":
+            continue
+        # URL path nao e commit (`https://host/qr/73ecdc927b21/`): token
+        # entre duas barras e identificador de recurso, nao hash git.
+        if start > 0 and m.end() < len(text) and text[start - 1] == "/" and text[m.end()] == "/":
+            continue
+        # id de cron/job do Hermes (`cron c31da231c70f`) tem cara de SHA curto.
+        if re.search(r"(?:cron|job)[^\n]{0,14}$", text[:start], re.IGNORECASE):
             continue
         found.add(s)
     return found
