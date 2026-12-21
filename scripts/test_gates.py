@@ -535,3 +535,49 @@ class TestMainCheckPostContent:
         assert run_content(cpc, "--strict") == 0
         out = capsys.readouterr().out
         assert "0 erros" in out
+
+
+# ---------------------------------------------------------------------------
+# validate-fatos.py — posse do SHA pelo projeto (21/12/2026)
+# ---------------------------------------------------------------------------
+
+class TestValidateFatos:
+    @pytest.fixture(autouse=True)
+    def _mod(self):
+        self.vf = load("validate_fatos")
+
+    def test_sha_so_digitos_com_pista_de_commit_e_pego(self):
+        assert "5589826" in self.vf.shas_in("O commit `5589826` fechou o gap.")
+        # numero solto (max-age em segundos) nao vira candidato a commit
+        assert "31536000" not in self.vf.shas_in("Cache-Control: max-age=31536000, immutable")
+
+    def test_sha_em_url_e_id_de_cron_sao_ignorados(self):
+        assert self.vf.shas_in("https://staging.seu.pet/qr/73ecdc927b21/") == set()
+        assert self.vf.shas_in("roda no host (cron `c31da231c70f`, no_agent)") == set()
+
+    def test_hex_longo_invalido_e_pego(self):
+        encontrados = self.vf.shas_in("commit 5589826a8e1f3d4c5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1e2f3a4b5c6d7e8f9")
+        assert encontrados, "hex de 45 caracteres tem que entrar como candidato"
+
+    def test_commit_só_no_lifelog_em_post_de_outro_projeto_reprova(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(self.vf, "sha_repos", lambda _sha: [Path("/tmp/lifelog-repo")])
+        monkeypatch.setattr(self.vf, "_eh_repo_do_lifelog", lambda _r: True)
+        post = tmp_path / "p.mdx"
+        post.write_text(
+            "---\ntitle: x\ndate: 2026-12-20\nproject: tatuengine\n---\n"
+            "O commit `5589826d` explica o gargalo.\n",
+            encoding="utf-8",
+        )
+        probs = self.vf.audit_post(post)
+        assert any("so existe no proprio lifelog" in p for p in probs), probs
+
+    def test_commit_no_repo_do_proprio_projeto_passa(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(self.vf, "sha_repos", lambda _sha: [Path("/tmp/TatuEngine")])
+        monkeypatch.setattr(self.vf, "_eh_repo_do_lifelog", lambda _r: False)
+        post = tmp_path / "p.mdx"
+        post.write_text(
+            "---\ntitle: x\ndate: 2026-12-20\nproject: tatuengine\n---\n"
+            "O commit `5589826d` explica o gargalo.\n",
+            encoding="utf-8",
+        )
+        assert self.vf.audit_post(post) == []

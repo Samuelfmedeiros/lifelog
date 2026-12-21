@@ -226,10 +226,11 @@ def sha_repos(sha: str) -> list[Path]:
 DIGIT_COMMIT_RE = re.compile(
     r"\b(?:commit|commits|commitou|hash)\b[^\n]{0,40}?\b(\d{7,40})\b", re.IGNORECASE
 )
-# Hex de 41-63 digitos nao e SHA valido (sha1=40, sha256=64): medido 20/12/2026
-# num post fabricado (`5589826a8e1f...d7e8f9`, 45 hex) que o SHA_RE 7-40 deixava
-# passar. Zero ocorrencia no acervo real.
-LONG_HEX_RE = re.compile(r"\b[0-9a-f]{41,63}\b")
+# Hex de 41+ digitos nao e SHA de commit valido (sha1=40, sha256=64): medido
+# 20/12/2026 num post fabricado (`5589826a8e1f...9`, 65 hex) que o SHA_RE 7-40
+# deixava passar. Zero ocorrencia no acervo real; 64 (sha256 de arquivo) fica
+# de fora porque e checksum legitimo citado em post.
+LONG_HEX_RE = re.compile(r"\b[0-9a-f]{41,}\b")
 
 
 def shas_in(text: str) -> set[str]:
@@ -237,6 +238,8 @@ def shas_in(text: str) -> set[str]:
     for m in DIGIT_COMMIT_RE.finditer(text):
         found.add(m.group(1))
     for m in LONG_HEX_RE.finditer(text):
+        if len(m.group(0)) == 64:
+            continue
         found.add(m.group(0))
     return found
 
