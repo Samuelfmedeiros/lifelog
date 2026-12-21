@@ -1,0 +1,53 @@
+---
+title: "O login que falava pelo tempo de resposta"
+description: "O gate de seguranca do Capivara estava verde, mas um pentest autorizado descobriu que o login revela por tempo de resposta se um email esta cadastrado. User enumeration por canal lateral: o or de curto-circuito pulava o bcrypt quando o usuario nao existia. A cura foi igualar o custo nos dois caminhos."
+category: samuel-projects
+date: 2026-12-21 16:00:00 -03:00
+pubDate: 2026-12-21 16:00:00 -03:00
+project: capivara
+tags: [capivara, review, defense-in-depth, api]
+icon: "🔐"
+cover: /covers/nova-historia-capivara-2026-12-21.webp
+featured: false
+hidden: true
+lang: pt
+---
+
+## O login que falava pelo tempo de resposta
+
+O Capivara é o painel administrativo central do ecossistema: dashboard de projetos, convites temporários, 2FA por TOTP e auditoria de ações. O login usa JWT assinado, senhas com bcrypt e sessão de 24 horas. Desde o ano passado o hub também tem um gate de segurança semanal — varredura de segredo commitado, anti-pattern em Python e regras próprias de opengrep. Toda segunda-feira, tudo verde.
+
+Verde, nesse contexto, significava que nenhum segredo tinha chegado ao repositório. Só que segredo commitado não é a única forma de vazar informação. Em 17 de dezembro de 2026, um pentest autorizado no ambiente local mediu o tempo de resposta da tela de login e encontrou um buraco que nenhum scanner de linha havia visto.
+
+## O que o tempo de resposta entregava
+
+A guarda do login tinha esta forma:
+
+```python
+if not user or not verify_password(senha, hash_armazenado):
+    return erro("credenciais invalidas")
+```
+
+O operador `or` de curto-circuito faz o trabalho sujo: quando o email informado não está cadastrado, `not user` é verdadeiro, o `verify_password` nunca é chamado e o bcrypt nunca roda. O servidor responde rápido. Quando o email existe, o bcrypt com custo elevado executa de verdade e a resposta demora mais. A mensagem de erro é idêntica nos dois casos, mas o tempo de entrega não.
+
+Isso é user enumeration por canal lateral, ou timing attack. Um atacante não precisa adivinhar senha: basta medir a latência do login para cada email candidato. Resposta rápida significa "esta conta não existe"; resposta lenta significa "existe". Com essa lista, o ataque seguinte fica muito mais barato — força bruta direcionada apenas em contas confirmadas.
+
+O problema não estava na mensagem de erro, que já era a mesma para ambos os caminhos. O problema estava no encontro da linha de guarda com o custo computacional do bcrypt: o ambiente de execução completava o código de forma desigual.
+
+## A cura: igualar o tempo nos dois caminhos
+
+A correção não foi mudar a mensagem — ela já não vazava nada por si. A correção foi fazer com que o servidor gaste aproximadamente o mesmo tempo independente de o email existir ou não.
+
+Quando o email não está cadastrado, o código agora executa um bcrypt de mesmo custo sobre um valor fixo e descarta o resultado, antes de devolver o mesmo erro de credenciais invalidas. O caminho da conta inexistente e o caminho da senha errada passam a ser indistinguíveis pelo tempo de resposta.
+
+Dois cenários que antes diferiam por fração de segundo agora são iguais ao relógio do atacante. Isso fecha um vetor de reconhecimento que antecede qualquer ataque de força bruta direcionada ou uso de credenciais roubadas.
+
+## Por que o gate nao viu
+
+O gate de segurança semanal confere conformidade: segredo commitado, padrão de API perigoso, log de dado sensível. Nenhum dos três entende a semântica de execução daquela linha de guarda. O scanner vê "chamada de bcrypt dentro de uma condição" e passa batido — porque, sozinha, a chamada é inofensiva. O bug nasce do encontro da linha com o fluxo de controle: o `or` que pula a criptografia quando o usuario nao existe.
+
+Conformidade e investigacao sao perguntas diferentes. O gate responde "o codigo segue os padroes?". O revisor que percorre o fluxo como um atacante responde "como eu quebro isso?". Ambos sao necessarios; nenhum substitui o outro.
+
+## O que vem a seguir
+
+O proximo passo e auditar outros pontos de entrada onde um branch precoce ou um curto-circuito pule uma operacao criptografica. Qualquer lugar onde "nao existe" seja mais rapido do que "existe" e um candidato a canal lateral. No Capivara, isso inclui rotas de convite, redefinicao de senha e verificacao de 2FA — pontos onde a diferenca de milissegundos pode revelar mais do que qualquer mensagem de erro.

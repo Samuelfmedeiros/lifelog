@@ -1,0 +1,53 @@
+---
+title: "The login that spoke through response time"
+description: "Capivara's security gate was green, but an authorized pentest discovered the login reveals, through response time, whether an email is registered. User enumeration via timing side-channel: the short-circuit or skipped bcrypt when the user did not exist. The fix was to equalize cost across both paths."
+category: samuel-projects
+date: 2026-12-21 16:00:00 -03:00
+pubDate: 2026-12-21 16:00:00 -03:00
+project: capivara
+tags: [capivara, review, defense-in-depth, api]
+icon: "🔐"
+cover: /covers/nova-historia-capivara-2026-12-21.webp
+featured: false
+hidden: true
+lang: en
+---
+
+## The login that spoke through response time
+
+Capivara is the central administrative panel of the ecosystem: project dashboard, temporary invitations, TOTP two-factor authentication, and action auditing. Login uses a signed JWT, bcrypt passwords, and 24-hour sessions. Since last year the hub also runs a weekly security gate — committed-secret scanning, Python anti-pattern detection, and custom opengrep rules. Every Monday, everything green.
+
+Green, in this context, meant no secret had reached the repository. But committed secrets are not the only way information leaks. On December 17, 2026, an authorized pentest in the local environment measured the login response time and found a hole no line scanner had seen.
+
+## What response time gave away
+
+The login guard had this shape:
+
+```python
+if not user or not verify_password(password, stored_hash):
+    return error("invalid credentials")
+```
+
+The short-circuit `or` does the dirty work: when the informed email is not registered, `not user` is true, `verify_password` is never called, and bcrypt never runs. The server responds fast. When the email exists, bcrypt with high cost executes for real and the response takes longer. The error message is identical in both cases, but the delivery time is not.
+
+This is user enumeration via timing side-channel, or timing attack. An attacker does not need to guess passwords: they just measure login latency for each candidate email. Fast response means "this account does not exist"; slow response means "it exists". With that list, the follow-up attack becomes much cheaper — targeted brute force only on confirmed accounts.
+
+The problem was not the error message, which was already the same for both paths. The problem was the meeting of the guard line with bcrypt's computational cost: the execution environment completed the code unequally.
+
+## The fix: equalize time across both paths
+
+The correction was not to change the message — it already leaked nothing by itself. The correction was to make the server spend approximately the same time whether or not the email exists.
+
+When the email is not registered, the code now runs a bcrypt of the same cost over a fixed value and discards the result, before returning the same invalid credentials error. The path of the nonexistent account and the path of the wrong password become indistinguishable by response time.
+
+Two scenarios that differed by a fraction of a second are now equal to the attacker's clock. This closes a reconnaissance vector that precedes any targeted brute-force attack or use of stolen credentials.
+
+## Why the gate did not see it
+
+The weekly security gate checks compliance: committed secret, dangerous API pattern, sensitive data in logs. None of the three understands the execution semantics of that guard line. The scanner sees "bcrypt call inside a condition" and passes it — because, alone, the call is harmless. The bug is born from the meeting of the line with control flow: the `or` that skips cryptography when the user does not exist.
+
+Compliance and investigation are different questions. The gate answers "does the code follow the standards?". The reviewer who walks the flow like an attacker answers "how do I break it?". Both are necessary; neither replaces the other.
+
+## What comes next
+
+The next step is to audit other entry points where an early branch or a short-circuit skips a cryptographic operation. Any place where "does not exist" is faster than "exists" is a candidate for a side channel. In Capivara, this includes invitation routes, password reset, and 2FA verification — points where a millisecond difference can reveal more than any error message.
