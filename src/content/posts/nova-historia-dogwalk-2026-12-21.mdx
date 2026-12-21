@@ -1,0 +1,41 @@
+---
+title: "Dogwalk: quando www quebrou o login"
+description: "O acesso por www.seu.pet travava na checagem de segurança do Turnstile: o widget não emitia token e o login nunca completava. A correção foi um redirecionamento para o apex, preservando caminho e parâmetros."
+category: samuel-projects
+date: 2026-12-21 12:00:00 -03:00
+pubDate: 2026-12-21 12:00:00 -03:00
+project: dogwalk
+tags: [dogwalk, auth, frontend, redirect, segurança]
+icon: "🐶"
+cover: /covers/nova-historia-dogwalk-2026-12-21.webp
+featured: false
+hidden: true
+lang: pt
+---
+
+O login do Dogwalk é o primeiro passo de quase tudo na plataforma: agendar um passeio, consultar uma hospedagem, ver o histórico de pagamentos. O acesso pelo domínio principal, `seu.pet`, funcionava normalmente. Quem digitava `www.seu.pet` — ou chegava por um link antigo, um marcador ou um material impresso com www — via a tela travar na verificação de segurança. O widget exibia "Verificação de segurança falhou" e o botão de entrar nunca completava. O resto do site respondia, mas o ponto de entrada estava bloqueado só naquele domínio.
+
+Isso ficou registrado no commit `3bc0bd86` (20/12/2026, 03:13), `fix(login): redireciona www para apex (Turnstile só autoriza seu.pet)`. O widget de Turnstile em produção está autorizado apenas para três domínios: `seu.pet` (o apex), `localhost` e `patapass.pages.dev`. O `www.seu.pet` não está na lista, então o widget não emite o token de verificação e a API da Cloudflare rejeita a requisição de login. O problema foi medido em produção via API da Cloudflare: acesso por www, login com falha; acesso por apex, login normal.
+
+O efeito era silencioso. Nenhum erro de build, nenhum teste quebrado, nenhuma mensagem estranha no console além da rejeição propriamente dita do widget. O usuário simplesmente via a tela de segurança recusando a tentativa, sem saber por quê. Do lado do suporte, o relato chegava como "não consigo entrar no aplicativo", sem qualquer pista de que o culpado era três letras no começo do endereço.
+
+A correção adicionou 13 linhas em `src/main.jsx`, antes de a aplicação React montar:
+
+```jsx
+if (typeof window !== 'undefined' && window.location.hostname === 'www.seu.pet') {
+  window.location.replace(
+    `https://seu.pet${window.location.pathname}${window.location.search}${window.location.hash}`,
+  );
+  throw new Error('redirect-www-to-apex');
+}
+```
+
+Quando o navegador abre `www.seu.pet`, o script substitui a URL atual pela versão no apex (`seu.pet`), preservando caminho, query string e hash, e encerra a montagem com um erro de controle. O usuário digita www, o navegador carrega a página, o script dispara o redirecionamento e o login prossegue no domínio autorizado.
+
+O detalhe importante é que o redirecionamento preserva o que o usuário estava tentando acessar. Se o link era `www.seu.pet/agendamentos/123`, o destino é `seu.pet/agendamentos/123` — mesmo caminho, domínio correto. Hash e parâmetros de busca viajam junto, para que nada se perca no meio do caminho.
+
+É uma mitigação temporária, não a solução definitiva. A correção completa é o dono adicionar `www.seu.pet` e `app.seu.pet` aos domínios autorizados no painel do Turnstile. Enquanto isso não acontece, o guard client-side garante que ninguém fique parado na tela de segurança.
+
+O que muda na prática: qualquer visitante que digite `www.seu.pet`, clique em um link antigo com www ou use um marcador consegue fazer login normalmente. O domínio apex continua sendo o canônico — CSP, cookies de sessão e o próprio Turnstile já giram em torno dele — e o redirecionamento remove o único ponto em que o www divergia. Para o suporte, significa menos relatos de "login não funciona" que, na verdade, eram apenas o domínio errado. Para o produto, o ponto de entrada fica unificado em um único domínio, o que simplifica a análise de erros de login nos logs da Cloudflare.
+
+Próximo passo: o dono adiciona `www.seu.pet` e `app.seu.pet` aos domínios autorizados do Turnstile, remove o trecho de redirecionamento de `src/main.jsx` e verifica o login em produção pelos dois domínios. Até lá, o commit `3bc0bd86` é a prova de que o problema já foi mapeado e contido.

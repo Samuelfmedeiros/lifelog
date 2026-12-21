@@ -1,0 +1,41 @@
+---
+title: "Dogwalk: when www broke login"
+description: "Access via www.seu.pet stalled at the Turnstile security check: the widget emitted no token and login never completed. The fix was a redirect to the apex domain, preserving path and parameters."
+category: samuel-projects
+date: 2026-12-21 12:00:00 -03:00
+pubDate: 2026-12-21 12:00:00 -03:00
+project: dogwalk
+tags: [dogwalk, auth, frontend, redirect, segurança]
+icon: "🐶"
+cover: /covers/nova-historia-dogwalk-2026-12-21.webp
+featured: false
+hidden: true
+lang: en
+---
+
+Login is the first step of almost everything on the Dogwalk platform: scheduling a walk, checking lodging, viewing payment history. Access through the main domain, `seu.pet`, worked normally. Whoever typed `www.seu.pet` — or arrived via a link or bookmark with www — saw the page stall at the security check. The widget displayed "Security verification failed" and the sign-in button never completed. The rest of the site responded, but the entry point was blocked only on that domain.
+
+This was recorded in commit `3bc0bd86` (2026-12-20, 03:13), `fix(login): redireciona www para apex (Turnstile só autoriza seu.pet)`. The production Turnstile widget ("PataPass Login/Signup") is authorized for just three domains: `seu.pet` (the apex), `localhost`, and `patapass.pages.dev`. `www.seu.pet` is not on the list, so the widget emits no verification token and the Cloudflare API rejects the login request. The problem was measured in production via the Cloudflare API: access via www, login fails; access via apex, login works.
+
+The effect was silent. No build error, no broken test, no odd message in the console beyond the widget's own rejection. The user simply saw the security screen refusing the attempt, without knowing why.
+
+The fix added 13 lines to `src/main.jsx`, before the React application mounts:
+
+```jsx
+if (typeof window !== 'undefined' && window.location.hostname === 'www.seu.pet') {
+  window.location.replace(
+    `https://seu.pet${window.location.pathname}${window.location.search}${window.location.hash}`,
+  );
+  throw new Error('redirect-www-to-apex');
+}
+```
+
+When the browser opens `www.seu.pet`, the script replaces the current URL with the apex version (`seu.pet`), preserving path, query string, and hash, and ends mounting with a control error. The user types www, the browser loads the page, the script fires the redirect, and sign-in proceeds on the authorized domain.
+
+An important detail is that the redirect preserves what the user was trying to access. If the link was `www.seu.pet/appointments/123`, the destination is `seu.pet/appointments/123` — same path, correct domain. Hash and search parameters travel along, so nothing is lost in between.
+
+It is a temporary mitigation, not the definitive fix. The complete fix is for the owner to add `www.seu.pet` and `app.seu.pet` to the authorized domains in the Turnstile dashboard. Until then, the client-side guard ensures no one gets stuck on the security screen.
+
+In practice, this means anyone typing `www.seu.pet`, clicking an old link with www, or using a bookmark can sign in normally. The apex domain remains canonical — CSP, session cookies, and Turnstile itself already revolve around it — and the redirect removes the only point where www diverged. For support, fewer reports of "login doesn't work" that were really just the wrong domain.
+
+Next step: the owner adds `www.seu.pet` and `app.seu.pet` to Turnstile's authorized domains, removes the redirect snippet from `src/main.jsx`, and verifies login in production on both domains. Until then, commit `3bc0bd86` is proof the problem has been mapped and contained.
