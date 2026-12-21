@@ -86,12 +86,29 @@ def is_git_repo() -> bool:
 
 
 def _repos() -> list[Path]:
-    """Todos os repos git do ecossistema + o proprio LifeLog."""
+    """Todos os repos git do ecossistema + o proprio LifeLog.
+
+    21/12/2026: so `~/projetos/projetos/*` nao cobre os checkouts ATIVOS (o
+    Arachne em `~/projetos/Arachne-src`, worktrees `~/projetos/*-wt`, Yurumi
+    em `~/repos/yurumi-agent-memory`). Resultado medido: post real do Arachne
+    com commits 7d1868f0/d6f30fb4 (existem em Arachne-src) era acusado de
+    FABRICADO e o build bloqueava post verdadeiro. Inclui tambem `~/projetos/*`
+    e `~/repos/*`, com dedupe por realpath.
+    """
+    raizes = [ECOSSISTEMA, Path.home() / "projetos", Path.home() / "repos"]
+    vistos = {ROOT.resolve()}
     repos = [ROOT]
-    if ECOSSISTEMA.is_dir():
-        for d in sorted(ECOSSISTEMA.iterdir()):
-            if (d / ".git").exists() and d.resolve() != ROOT.resolve():
-                repos.append(d)
+    for base in raizes:
+        if not base.is_dir():
+            continue
+        for d in sorted(base.iterdir()):
+            if not (d / ".git").exists():
+                continue
+            r = d.resolve()
+            if r in vistos:
+                continue
+            vistos.add(r)
+            repos.append(d)
     return repos
 
 
@@ -122,7 +139,107 @@ def sha_exists(sha: str) -> bool:
     return False
 
 
+# Posse do commit citado (21/12/2026, medido 19-20/12): um post com
+# `project: tatuengine` citou `5589826d` como commit da TatuEngine, mas esse
+# SHA e um commit do PROPRIO LifeLog (04/12, adicionou um post anterior).
+# O gate antigo so perguntava "existe em algum repo do ecossistema?" e aprovou
+# — o post foi liberado em producao. A pergunta certa para projeto concreto e:
+# o commit tem que existir no repo do projeto, nao apenas no repo do blog.
+PROJETOS_COM_REPO = {"arachne", "capivara", "dogwalk", "portfolio", "tatuengine", "yurumi"}
+
+
+def project_of(raw: str) -> str:
+    m = re.search(r"^project:\s*['\"]?([A-Za-z0-9_-]+)", raw, re.M)
+    return m.group(1) if m else ""
+
+
+def _git_common_dir(repo: Path) -> str | None:
+    """Caminho do git dir comum (worktrees compartilham o mesmo repo)."""
+    r = subprocess.run(
+        ["git", "-C", str(repo), "rev-parse", "--path-format=absolute", "--git-common-dir"],
+        capture_output=True, text=True,
+    )
+    return r.stdout.strip() if r.returncode == 0 and r.stdout.strip() else None
+
+
+def _eh_repo_do_lifelog(repo: Path) -> bool:
+    """True se o repo e o proprio LifeLog (ou worktree dele)."""
+    a, b = _git_common_dir(repo), _git_common_dir(ROOT)
+    return a is not None and a == b
+
+
+_SHA_OWNERS: dict[str, list[Path]] = {}
+
+
+def sha_repos(sha: str) -> list[Path]:
+    """Repos do ecossistema onde o SHA existe (cache por execucao)."""
+    if sha not in _SHA_OWNERS:
+        achou = []
+        for repo in repos():
+            r = subprocess.run(
+                ["git", "-C", str(repo), "cat-file", "-e", sha],
+                capture_output=True,
+            )
+            if r.returncode == 0:
+                achou.append(repo)
+        _SHA_OWNERS[sha] = achou
+    return _SHA_OWNERS[sha]
+
+
 def shas_in(text: str) -> set[str]:
+    # SHA pinado de action do GitHub nao e commit do repo: sai da conta antes
+    # de qualquer outra checagem.
+    text = ACTION_SHA_RE.sub(" ", text)
+    # 17/11/2026: path de capa carrega hash de conteudo no nome
+    # (`/covers/slug-960d5443.webp`) e o SHA_RE de 7-8 hex casava com ele,
+    # reprovando post correto como "commit fabricado". Path de asset nunca
+    # e commit: sai da conta aqui.
+    text = re.sub(r"covers/[^\s\"\)'<>]+", " ", text)
+    found = set()
+    for m in SHA_RE.finditer(text):
+        s = m.group(0)
+        if s in IGNORE_SHA:
+            continue
+        # Só interessa o que parece SHA de commit: precisa ter ao menos uma
+        # letra entre a-f (senão é número, data, versão ou contagem).
+        if not re.search(r"[a-f]", s):
+            continue
+        # Cor CSS hex com alfa (`#f5a62322`) e hex de 8 digitos precedido de #.
+        # Medido 13/11: `1px solid #f5a62322` virava "commit fabricado" e
+        # reprovava um post correto sobre ajuste de bordas.
+        start = m.start()
+        if start > 0 and text[start - 1] == "#":
+            continue
+        found.add(s)
+    return found
+
+
+# SHA de commit so com digitos (`5589826`, 7-40 digitos): o filtro "precisa ter
+# a-f" acima os descartava — medido 19-20/12/2026: post fabricado citava
+# "o commit `5589826`" (na verdade um commit do proprio lifelog) e passava.
+# Numero solto (ano, segundos, PID) confunde, entao so vira candidato com pista
+# de commit na mesma linha ("commit ... NNN") — 3 acertos reais no acervo, 0
+# falso positivo (31536000 de max-age fica de fora).
+DIGIT_COMMIT_RE = re.compile(
+    r"\b(?:commit|commits|commitou|hash)\b[^\n]{0,40}?\b(\d{7,40})\b", re.IGNORECASE
+)
+# Hex de 41-63 digitos nao e SHA valido (sha1=40, sha256=64): medido 20/12/2026
+# num post fabricado (`5589826a8e1f...d7e8f9`, 45 hex) que o SHA_RE 7-40 deixava
+# passar. Zero ocorrencia no acervo real.
+LONG_HEX_RE = re.compile(r"\b[0-9a-f]{41,63}\b")
+
+
+def shas_in(text: str) -> set[str]:
+    found = _shas_letras(text)
+    for m in DIGIT_COMMIT_RE.finditer(text):
+        found.add(m.group(1))
+    for m in LONG_HEX_RE.finditer(text):
+        found.add(m.group(0))
+    return found
+
+
+def _shas_letras(text: str) -> set[str]:
+    """SHAs 7-40 hex COM ao menos uma letra a-f (comportamento historico)."""
     # SHA pinado de action do GitHub nao e commit do repo: sai da conta antes
     # de qualquer outra checagem.
     text = ACTION_SHA_RE.sub(" ", text)
@@ -212,17 +329,28 @@ def audit_post(path: Path) -> list[str]:
     # Post anterior ao purge do historico (25/08/2026) pode citar SHA que
     # existiu e foi apagado por design. Post novo NAO ganha essa tolerancia.
     tolera_sha_antigo = is_predates_purge(path)
+    proj = project_of(raw)
+    exige_dono = proj in PROJETOS_COM_REPO
 
     for sha in sorted(shas_in(raw)):
         if sha in PLACEHOLDER_SHA:
             # Mensagem distinta: nao e "nao achei no git", e "isso e filler".
             problems.append(f"SHA placeholder (nao e commit real): {sha}")
             continue
-        if sha_exists(sha):
+        owners = sha_repos(sha)
+        if not owners:
+            if tolera_sha_antigo:
+                continue
+            problems.append(f"commit citado nao existe no repo: {sha}")
             continue
-        if tolera_sha_antigo:
+        # Commit que so existe no proprio repo do blog nao e fato de outro
+        # projeto (medido 19-20/12: post tatuengine citou 5589826d, commit do
+        # LifeLog que adicionou um post).
+        if exige_dono and all(_eh_repo_do_lifelog(r) for r in owners):
+            problems.append(
+                f"commit citado so existe no proprio lifelog (projeto do post: {proj}): {sha}"
+            )
             continue
-        problems.append(f"commit citado nao existe no repo: {sha}")
 
     for rel in sorted(paths_in(raw)):
         if not path_exists(rel):
@@ -245,6 +373,38 @@ def changed_posts() -> list[Path]:
     return out
 
 
+def head_added_posts(rev: str = "HEAD") -> list[Path]:
+    """Posts ADICIONADOS no commit HEAD (o build do pipeline roda depois do
+    commit; `git diff HEAD` fica vazio e o gate nao via o post novo).
+
+    Medido 20/12/2026: `arachne-precos-anuais-planos-api` (commits 7d1868f0 e
+    d6f30fb4 inexistentes, arquivo de teste inexistente) foi commitado e
+    passou no build porque o diff contra HEAD era vazio. `--diff-filter=A`
+    pega so arquivo NOVO (nao revalida acervo antigo tocado por release).
+    """
+    r = subprocess.run(
+        ["git", "-C", str(ROOT), "show", "--pretty=format:", "--name-only",
+         "--diff-filter=A", rev, "--", "src/content/posts"],
+        capture_output=True,
+        text=True,
+    )
+    out = []
+    for line in r.stdout.splitlines():
+        p = ROOT / line.strip()
+        if line.strip().endswith(".mdx") and p.exists():
+            out.append(p)
+    return out
+
+
+def novos_posts() -> list[Path]:
+    vistos: list[Path] = []
+    for p in changed_posts() + head_added_posts():
+        rp = p.resolve()
+        if rp not in [x.resolve() for x in vistos]:
+            vistos.append(p)
+    return vistos
+
+
 def main() -> int:
     args = sys.argv[1:]
 
@@ -259,7 +419,7 @@ def main() -> int:
         # repo que nao esta no checkout do runner. Reprovar o acervo inteiro num
         # host sem os 47 repos = gate desligado na pratica. Post novo e o que
         # pode ser fabricado hoje.
-        targets = changed_posts()
+        targets = novos_posts()
         if not targets:
             print("[fatos] nenhum post novo — ok")
             return 0
