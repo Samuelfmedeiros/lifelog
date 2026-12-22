@@ -15,7 +15,7 @@ lang: 'pt'
 
 ## O dia em que o swap parou de ser swap
 
-Na primeira semana de dezembro o host começou a se comportar estranho. Os crons saíam com erro, a media de load subiu para 28 e 34, e qualquer tarefa de disco travava por longos segundos. Nao era um processo especifico consumindo a CPU: era o sistema inteiro esperando por algo.
+Na primeira semana de dezembro o host começou a se comportar estranho. Os crons saíam com erro, a media de load subiu para 28 e 34, e qualquer tarefa de disco travava por longos segundos. não era um processo específico consumindo a CPU: era o sistema inteiro esperando por algo.
 
 O que estava faltando era espaco de gravacao no swap.
 
@@ -29,7 +29,7 @@ O diagnóstico demorou porque o sintoma parecia de outro lugar. Os crons falhava
 
 ## O fix: alivio imediato e conf duravel
 
-A correcao teve duas partes. Primeiro, um ajuste imediato para parar o thrashing sem reiniciar o host, elevando o limite de gravacao de cada dispositivo para 8 GiB:
+A correção teve duas partes. Primeiro, um ajuste imediato para parar o thrashing sem reiniciar o host, elevando o limite de gravacao de cada dispositivo para 8 GiB:
 
 ```
 sudo tee /sys/block/zram0/mem_limit 8589934592
@@ -57,6 +57,6 @@ Antes, qualquer pico de uso, como uma suíte de testes, um build do Astro ou a v
 
 A lição é que um limite de residente muito baixo transforma o zram de alívio em gargalo: ele protege a RAM, mas só até o ponto em que o swap deixa de ser confiável.
 
-## Proximo passo
+## próximo passo
 
 O ponto cego continua sendo a falta de alerta. O `mm_stat` mostra `mem_used` encostando no `mem_limit`, mas ninguem e avisado antes do travamento. O proximo passo é criar um alerta que dispare quando a gravacao no zram se aproximar do limite de residente, para corrigir antes que o host comece a trocar.
