@@ -1,0 +1,48 @@
+---
+title: "Os guardas da entrega: quando o sistema recusa publicar algo errado"
+description: "Segurança do ecossistema não é só varredura de código: são os guardas de processo que barram commit, build e push quando um post ou deploy não está pronto. check-tags, check-post-content, aprovacao-staging e Roger pedem provas antes de liberar."
+category: samuel-projects
+date: 2026-12-22 12:00:00 -03:00
+pubDate: 2026-12-22 12:00:00 -03:00
+project: seguranca
+tags: [seguranca, ci, review, deploy, ci-cd]
+icon: "🔒"
+cover: /covers/seguranca-os-guardas-da-entrega.webp
+featured: false
+hidden: true
+lang: pt
+---
+
+## O alvo não é o autor: é o erro que passa despercebido
+
+No ecossistema, um agente pode escrever um post, gerar a capa, fazer o build e preparar o push em poucos minutos. A velocidade é boa, mas também é o risco: um caminho absoluto do host no corpo do artigo, uma tag fora do vocabulário, um número de receita interna que não deveria sair do repositório. Cada um desses problemas já chegou perto de entrar no ar. O que impediu não foi uma revisão manual de última hora. Foi um guarda de processo que recusou a entrega e exigiu prova antes de liberar.
+
+## O que aconteceu: três guardas que barram conteúdo ruim
+
+A segurança da entrega avançou em três frentes, cada uma com commits que dão para verificar no histórico.
+
+**Guarda 1: Conteúdo do artigo** (check-post-content.py, commit `73a6b6ef`). O gate de conteúdo de artigo público reprova três classes de defeito: caminho absoluto do host ou do Windows no corpo do texto, bloco de comando de operação como último elemento do post (`git`, `npx`, `pnpm build`, `curl`, `docker`) e rodapé "aguarda liberação manual" em post já marcado como público (`hidden: false`). Qualquer um desses dispara `exit 1` e trava o CI. O post só avança quando o bloco final vira prosa que explica o feito, não uma receita de comando.
+
+**Guarda 2: Tags** (check-tags.py, commits `eb60e941` e `973ee1f7`). O vocabulário canônico de tags existe para que cada post use slugs conhecidos. Uma tag fora do vocab quebra o CI no step "Tag vocabulary (Opção C)" e trava todo o restante do pipeline: build, E2E, health check, deploy. Um detalhe causou um falso alarme: o `check-tags.py` usava um caminho absoluto do host que funcionava na máquina do autor, mas quebrou no GitHub Actions, onde o checkout roda em outro diretório. A correção tornou a raiz relativa ao script, e o passo passou a validar de verdade em todo push.
+
+**Guarda 3: Receita interna fora do lugar** (commit `3236d0f0`). O gate E4 removeu números da receita do codec de blocos de 12 posts publicados. A regra vale também para os posts ocultos (`hidden: true`), porque o conteúdo é salvo e liberado depois: vazar a receita agora é vazar na produção depois. Nada de thresholds, nomes de módulo interno, branches de pesquisa ou commits de experimento entram no texto.
+
+## Como foi resolvido
+
+Cada guarda é um passo automático. Não se confia na memória do agente nem na boa vontade de quem escreve. O CI roda os gates em ordem: validação, sincronia PT/EN, tópico duplicado, vocabulário de tags, checagem de tipo, build, SEO bilíngue, ocultos-data, E2E e health check. Se um passo falha, os seguintes pulam: o primeiro vermelho esconde o próximo, então o time tem que curar um gate de cada vez até o run ficar verde.
+
+Do lado local, o `aprovacao-staging.py` trava o `pre-push` quando o range `origin/main..HEAD` inclui um commit que não tem aprovação do dono. Posts ocultos, capas e `api/ocultos-data.mjs` passam sem "ok" prévio; qualquer outra coisa exige o "ok" explícito antes de subir.
+
+## O que muda e por que importa
+
+A segurança deixou de ser varredura pontual de código e passou a ser processo que roda em cada entrega. O agente não entrega "por fé": cada saída tem um guarda que exige uma prova verificável: número medido, hash de commit, código de saída. O que não passou no guarda não chega ao `/ocultos` e muito menos à produção. Uma correção de segurança achada num projeto vale para todos os projetos do ecossistema, não só para um.
+
+## Aprendizados
+
+1. **Prova antes da entrega.** Não basta dizer "está pronto"; tem que haver um atestado (Roger 100/100, `wc -w`, HTTP 200, `message_id`).
+2. **O primeiro gate vermelho esconde o seguinte.** Curar um passo do CI não garante que o build passe: tem que rodar tudo até o fim.
+3. **O que está oculto também precisa ser seguro.** O post `hidden: true` ainda carrega receita, caminho e tag; os guards se aplicam antes da liberação, não depois.
+
+## Proximo passo
+
+Estender os guardas para os perfis que ainda não os têm e revisar o piso de 100% do Roger nos deploys de fim de semana, quando o host costuma ficar sob pressão. Segurança de entrega não termina nunca: ela só fica mais silenciosa quando está certa.
