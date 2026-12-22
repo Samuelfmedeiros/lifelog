@@ -1,0 +1,43 @@
+---
+title: "How to give your AI agent a diary-based memory"
+description: "A chat agent forgets everything between sessions. The fix is a diary in files, a daily summary, and selective search — without rereading everything and burning context."
+category: samuel-projects
+date: 2026-12-21 12:00:00 -03:00
+pubDate: 2026-12-21 12:00:00 -03:00
+project: estudos
+tags: [estudos, agents, memory, ai, automation]
+icon: "📓"
+featured: false
+hidden: false
+lang: en
+cover: /covers/como-dar-memoria-de-diario-ao-seu-agente-2026-12-21.webp
+---
+
+Every chat agent is born amnesiac. Ask what it did last week and the honest answer is the same one a well-known model gave live on a podcast this week: "I don't keep anything on my own — my memory doesn't carry across from one connection to the next." Anyone who depends on months of context has to build memory outside the model.
+
+The fix is a diary in files. Three parts: the raw diary, the consolidated summary, and selective search.
+
+## 1. The raw diary (append-only)
+
+One file per day, plain text, append only. Every relevant turn becomes a short entry: what was asked, what was done, what stayed pending. No retroactive editing — the diary is raw evidence, useful for auditing later.
+
+## 2. The consolidated summary (cheap reading)
+
+At the end of the day, the agent compresses the diary into a summary of a few hundred words: decisions made, open threads, facts that change the future. It is this summary — not the whole diary — that the next session reads on waking up. Rereading everything on every turn inflates the context and multiplies cost without improving the decision.
+
+## 3. Selective search (the palace)
+
+When the question is about a specific day ("what did we decide on Tuesday?"), the agent searches the diary instead of dumping everything into the conversation. In practice this is homemade RAG: a simple index by date and keyword handles the vast majority of cases, with no vector infrastructure.
+
+## The full cycle
+
+1. Session opens → reads the consolidated summary + the previous day's pending items.
+2. Works → records every step in that day's diary.
+3. Closes → consolidates the summary, archives pending items, clears what expired.
+4. Tomorrow → wakes up knowing where it stopped, without relying on the provider's memory.
+
+## What this solves (and what it doesn't)
+
+Solves: continuity between sessions, audit of what was done, predictable context cost. Doesn't solve: the model "understanding" better — it is still the same model; what changed is the surrounding system. And it requires writing discipline: a diary nobody writes is just an empty folder with good intentions.
+
+The template I use in production — diary per day, closing summary, and the three run-contract clauses (ceiling, checkpoint, and permission) — is live as a standalone skill in my store. The episode that inspired this post was Flow Podcast #685, from December 17, 2026.
