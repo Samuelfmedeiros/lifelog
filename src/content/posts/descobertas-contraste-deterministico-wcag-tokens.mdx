@@ -34,27 +34,15 @@ O token `--accent-readable` nasceu aqui: em vez de hardcoded `#fff` ou `var(--co
 
 ## A descoberta: `toBeDefined` não é assert
 
-O teste original em `src/components/__tests__/contrast.test.ts` tinha:
+O teste determinístico em `src/test/a11y-wcag-contrast.unit.test.ts` nasceu para fechar o gap que o critic da campanha Roger apontou (commit `307985f`, MARCO 13 — "heuristic heldout agora devolve `[]`"): `toBeDefined()` não conta como asserção, porque passa mesmo com uma cor inválida. A correção exigiu um padrão de cor CSS real e um expect numérico de ratio:
 
 ```ts
-it('proficiency contrast meets AA', () => {
-  const ratio = calculateContrast(theme.proficiency, theme.background)
-  expect(ratio).toBeDefined() // ❌ passa com 0.1:1
-})
-```
+const COR = /^(#|var\(|oklch|rgba?\(|hsla?\(|color-mix\()/;
+expect(vars["accent-readable"]).toMatch(COR);
 
-O critic (Rodada 3 da campanha Roger, commit `307985f`) marcou: **heuristic heldout agora devolve `[]`** — ou seja, o teste não tinha expect real nenhum. A correção:
-
-```ts
-it('proficiency contrast meets AA in dark', () => {
-  const ratio = calculateContrast(tokens.dark.proficiency, tokens.dark.background)
-  expect(ratio).toBeGreaterThanOrEqual(4.5) // ✅ 10.91 passa
-})
-
-it('proficiency contrast meets AA in light', () => {
-  const ratio = calculateContrast(tokens.light.proficiency, tokens.light.background)
-  expect(ratio).toBeGreaterThanOrEqual(4.5) // ✅ 6.69 passa
-})
+// e nos pares de contraste (WhatsApp CTA, link de repo, badge de skill):
+const ratio = contraste(fg, bg);
+expect(ratio).toBeGreaterThanOrEqual(4.5); // AA
 ```
 
 A regra ficou gravada no gate `arquivo_citado` (commit `f6a60fe`): **todo teste de contraste precisa de expect numérico**. `toBeDefined`, `toBeTruthy`, `toBeDefined` não contam.
@@ -63,26 +51,20 @@ A regra ficou gravada no gate `arquivo_citado` (commit `f6a60fe`): **todo teste 
 
 Antes: cada componente decidia a cor na mão. `className="text-gray-400"` num card, `text-gray-500` noutro. No light mode o 400 some, no dark o 500 some. Não dava pra testar porque não havia fonte única.
 
-Depois: **tokens centralizados** em `src/lib/contrast-tokens.ts` (criado na campanha):
+Depois: **tokens centralizados** em `src/app/globals.css`, lidos pelo teste via `fs` (sem servidor, determinístico):
 
-```ts
-export const contrastTokens = {
-  dark: {
-    proficiency: '#a5b4fc',   // 10.91:1 sobre #0d1117
-    nivelLabel: '#e5e7eb',    // 8.2:1
-    dataTag: '#93c5fd',       // 7.1:1
-    accentReadable: '#fde68a' // 10.91:1
-  },
-  light: {
-    proficiency: '#4338ca',   // 6.69:1 sobre #f7f6f3
-    nivelLabel: '#374151',    // 7.8:1
-    dataTag: '#2563eb',       // 8.4:1
-    accentReadable: '#fde68a' // 6.69:1
-  }
-}
+```css
+/* .theme-dark */
+--bg-primary: #0a0a12;
+--accent-readable: var(--accent);
+
+/* .theme-light */
+--bg-primary: #f5f7fa;
+--accent-readable: #023047;
+--alt-readable: color-mix(in srgb, var(--accent-alt) 65%, #1e293b);
 ```
 
-Cada componente agora importa `contrastTokens[theme].proficiency` — **uma fonte, um número testável**. O VRT pegou 4 regressões visuais (commits `f14d8dff`, `cdcfc22f`, `6d169b0`) porque o baseline antigo mascarava o contraste ruim. Baseline novo = prova visual + prova numérica.
+Cada componente passou a usar `var(--accent-readable)` ou `var(--alt-readable)` — **uma fonte, um número testável**. O teste resolve `var(--x)` e `color-mix(in srgb, ...)` recursivamente antes de medir o ratio; o badge de categoria de skill fechou em **dark 10.91:1, light 6.69:1** (commit `637b0ab`), ambos acima do piso 4.5:1. O VRT pegou 4 regressões visuais (commits `f14d8dff`, `cdcfc22f`, `6d169b0`) porque o baseline antigo mascarava o contraste ruim. Baseline novo = prova visual + prova numérica.
 
 ## O que muda e por que importa
 
