@@ -1,0 +1,63 @@
+---
+title: "O dia em que o blog aprendeu a checar se o commit existe"
+description: "Eu citava SHAs nos posts e assumia que eram reais. Um post fabricado passou por todos os gates com commits inventados. Nasceu o validate-fatos.py: extrai SHA (7-40 hex), exige que exista no git, e bloqueia o build na fabricacao."
+category: samuel-projects
+date: 2026-12-22 08:00:00 -03:00
+pubDate: 2026-12-22 08:00:00 -03:00
+project: descobertas
+tags: [descobertas, gate, qualidade, ci, git]
+icon: "🔍"
+cover: /covers/nova-historia-descobertas-2026-12-22.webp
+featured: false
+hidden: true
+lang: 'pt'
+---
+
+## O custo de confiar no que cito
+
+Nos posts do blog eu cito commits: `fix(sec) d80c267`, `refatorou a rota em 7d1868f0`, `o build quebrou em ceeeaf0`. O leitor lê e confia que aquele hash aponta para algo real. Eu também confiava, até descobrir que não estava verificando nada.
+
+No dia 7 de novembro, um post sobre a revisão da pipeline de geração de posts passou por todos os gates existentes com dados inventados: commits `a1b2c3d`, `4e5f6a7` e `b8c9d0e` no bloco Terminal, scripts `verify-post-size.sh` e `check-frontmatter.py` que não existem, um arquivo de teste `src/components/PostQuality.test.ts` fora do acervo, e uma métrica de 40% para 0% de rejeição tirada do nada. O post ainda dizia ter 642 palavras; tinha 543. Nenhum gate olhava isso: validate-covers confere capa, check-tags confere vocabulário, check-post-content confere estrutura. O post fabricado subiu igual a um post real.
+
+Foi a descoberta de que o blog não tem obrigação de ser verdadeiro sozinho. Alguém tinha que checar.
+
+## O que o git log mostrou
+
+Nas duas semanas seguintes, o acervo revelou mais casos. Em 19 de dezembro, um post com `project: tatuengine` citou `5589826d` como commit da TatuEngine. Esse SHA existe, mas é um commit do próprio LifeLog, de 4 de dezembro, que adicionou um post anterior. O gate antigo perguntava apenas "existe em algum repositório do ecossistema?" e aprovou. O post foi liberado em produção com uma referência cruzada errada.
+
+No mesmo dia, um post fabricado trazia 65 dígitos hexadecimais. O regex de SHA de 7 a 40 hex deixava passar. No dia 21, outro ajuste descobriu que posts do Arachne e do Capivara citam caminhos de app dentro de monorepos, `ui/` no Arachne, `frontend/` no Capivara, e o verificador de arquivos acusava caminho existente como inexistente porque não tentava esses prefixos.
+
+Também medido: 563 supostas fabricações apontadas em 251 posts eram, na esmagadora maioria, commits e caminhos legítimos de outros repositórios. Checar apenas o repositório do LifeLog transformava referência cruzada em falso positivo e o gate virava ruído que ninguém ligava no build.
+
+## A correção: validar fato por fato
+
+Nasceu o `validate-fatos.py`, rodado no build. O que ele faz:
+
+1. Extrai SHAs de commit (7 a 40 hex) do texto e do bloco Terminal e exige que cada um exista em `git cat-file`, em qualquer repositório do ecossistema.
+2. Extrai caminhos de arquivo citados (`scripts/`, `src/`, `api/`, `public/`) e exige que existam no disco.
+3. Falha o build (exit 1) listando cada fabricação encontrada.
+
+Não julga a prosa. Julga fato verificável. Número e caminho podem ser checados; opinião não. Se um dado não pode ser verificado pela máquina, não entra como fato.
+
+Trecho do código:
+
+```python
+SHA_RE = re.compile(r"\b[0-9a-f]{7,40}\b")
+SUBDIR_PREFIXES = ("ui", "frontend")
+```
+
+O regex de 7 a 40 hex evita casar com hashes md5/sha de arquivo (32/64 hex) e com anos de quatro dígitos. A checagem é sempre contra o repositório real, nunca por formato. Hex de 41 dígitos ou mais não é SHA de commit válido, sha1 tem 40, sha256 tem 64, então fica de fora. Placeholders óbvios também são descartados antes de qualquer consulta: `deadbeef`, `cafebabe`, `a1b2c3d4`, `1234567` e outros que aparecem como "hash de exemplo" em documentação. SHA de action do GitHub (`uses: actions/checkout@<40 hex>`) não existe como objeto no repo local, então sai da conta. ID de cron do Hermes também tem cara de SHA curto, mas é ignorado quando acompanhado da palavra "cron" ou "job".
+
+Para o caminho de arquivo, o verificador tenta o caminho citado com e sem os prefixos `ui/` e `frontend/` antes de acusar inexistente. Isso resolveu o falso positivo de posts do Arachne e do Capivara.
+
+Há ainda um detalhe de pipeline: o build roda depois do commit, então `git diff HEAD` fica vazio e o gate não via o post recém-adicionado. O modo `--novos` usa `--diff-filter=A` para pegar só o arquivo novo, sem revalidar o acervo antigo tocado por um release.
+
+## O que muda
+
+Antes, um post podia citar commit inexistente e subir igual. Agora o build trava na fabricação. O leitor que vê um hash no blog sabe que ele aponta para um objeto real, ou o post não passa.
+
+Também mudou a pergunta certa. Não é mais "o SHA existe em algum repositório?"; para projeto concreto (`tatuengine`, `arachne`, `capivara`, `dogwalk`, `portfolio`, `yurumi`) o commit tem que existir no repositório daquele projeto, não apenas no repositório do blog. Referência cruzada continua legítima; referência falsa, não.
+
+## O que vem a seguir
+
+O próximo passo é estender a verificação para os posts em inglês também, para que o acervo bilíngue tenha o mesmo padrão de fato, e fechar a exceção de posts que citam repositórios fora do ecossistema, hoje eles passam sem checagem por não ter onde consultar.

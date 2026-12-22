@@ -1,0 +1,63 @@
+---
+title: "The day the blog learned to check if the commit exists"
+description: "I cited SHAs in posts and assumed they were real. A fabricated post passed every gate with invented commits. Then came validate-fatos.py: extracts SHA (7-40 hex), requires it to exist in git, and blocks the build on fabrication."
+category: samuel-projects
+date: 2026-12-22 08:00:00 -03:00
+pubDate: 2026-12-22 08:00:00 -03:00
+project: descobertas
+tags: [descobertas, gate, qualidade, ci, git]
+icon: "🔍"
+cover: /covers/nova-historia-descobertas-2026-12-22.webp
+featured: false
+hidden: true
+lang: 'en'
+---
+
+## The cost of trusting what I cite
+
+In blog posts I cite commits: `fix(sec) d80c267`, `refactored the route in 7d1868f0`, `the build broke in ceeeaf0`. The reader trusts that hash points to something real. So did I — until I discovered I was not verifying anything.
+
+On November 7, a post about the review of the post-generation pipeline passed every existing gate with invented data: commits `a1b2c3d`, `4e5f6a7` and `b8c9d0e` in the Terminal block, scripts `verify-post-size.sh` and `check-frontmatter.py` that do not exist, a test file `src/components/PostQuality.test.ts` outside the archive, and a metric of 40% to 0% rejection made up out of thin air. The post claimed 642 words; it had 543. No gate looked at that: validate-covers checks the cover, check-tags checks vocabulary, check-post-content checks structure. The fabricated post went up just like a real one.
+
+It was the discovery that the blog is not obligated to be truthful on its own. Someone had to check.
+
+## What the git log showed
+
+Over the next two weeks the archive revealed more cases. On December 19, a post with `project: tatuengine` cited `5589826d` as a TatuEngine commit. That SHA exists — but it is a commit from LifeLog itself, from December 4, which added an earlier post. The old gate only asked "does it exist in any ecosystem repository?" and approved. The post went live in production with a wrong cross-reference.
+
+The same day, a fabricated post carried 65 hexadecimal digits. The 7-to-40-hex SHA regex let it through. On the 21st, another adjustment found that Arachne and Capivara posts cite app paths inside monorepos, `ui/` in Arachne, `frontend/` in Capivara, and the file checker accused an existing path as missing because it did not try those prefixes.
+
+Also measured: 563 supposed fabrications pointed at in 251 posts were, in the overwhelming majority, legitimate commits and paths from other repositories. Checking only the LifeLog repository turned cross-reference into false positive and the gate into noise nobody could enable in the build.
+
+## The fix: validate fact by fact
+
+Born `validate-fatos.py`, run at build time. What it does:
+
+1. Extracts commit SHAs (7 to 40 hex) from text and the Terminal block and requires each to exist in `git cat-file`, in any repository of the ecosystem.
+2. Extracts cited file paths (`scripts/`, `src/`, `api/`, `public/`) and requires them to exist on disk.
+3. Fails the build (exit 1) listing every fabrication found.
+
+It does not judge the prose. It judges verifiable fact. Number and path can be checked; opinion cannot. If a datum cannot be verified by the machine, it does not enter as fact.
+
+Code snippet:
+
+```python
+SHA_RE = re.compile(r"\b[0-9a-f]{7,40}\b")
+SUBDIR_PREFIXES = ("ui", "frontend")
+```
+
+The 7-to-40-hex regex avoids matching md5/sha file hashes (32/64 hex) and four-digit years. The check is always against the real repository, never by format. Hex of 41 digits or more is not a valid commit SHA — sha1 has 40, sha256 has 64 — so it stays out. Obvious placeholders are discarded before any lookup: `deadbeef`, `cafebabe`, `a1b2c3d4`, `1234567` and others that appear as "example hash" in documentation. GitHub action SHA (`uses: actions/checkout@<40 hex>`) does not exist as a local object, so it is excluded. Hermes cron job IDs look like short SHAs but are ignored when accompanied by the word "cron" or "job".
+
+For file paths, the checker tries the cited path with and without the `ui/` and `frontend/` prefixes before accusing missing. That fixed the false positive for Arachne and Capivara posts.
+
+There is still a pipeline detail: the build runs after the commit, so `git diff HEAD` is empty and the gate did not see the newly added post. The `--novos` mode uses `--diff-filter=A` to pick only the new file, without revalidating the old archive touched by a release.
+
+## What changes
+
+Before, a post could cite a nonexistent commit and go up just the same. Now the build stops at fabrication. A reader who sees a hash in the blog knows it points to a real object — or the post does not pass.
+
+The right question also changed. It is no longer "does the SHA exist in some repository?"; for a concrete project (`tatuengine`, `arachne`, `capivara`, `dogwalk`, `portfolio`, `yurumi`) the commit must exist in that project's repository, not just in the blog's repository. Cross-reference remains legitimate; false reference does not.
+
+## What comes next
+
+The next step is to extend the check to English posts too, so the bilingual archive has the same fact standard, and close the exception for posts citing repositories outside the ecosystem — today they pass without checking because there is nothing to consult.
