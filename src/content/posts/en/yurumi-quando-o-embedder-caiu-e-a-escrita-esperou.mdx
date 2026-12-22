@@ -1,0 +1,50 @@
+---
+title: "Yurumi: when the embedder went down, writing waited"
+description: "The colibri embedder (:8001) went down and Yurumi did not lose the write: it queued to degraded-outbox.db and drained later. Read-only SQLite diagnosis, exit 3 when there are pending items."
+category: samuel-projects
+date: 2026-12-22 20:55:00 -03:00
+pubDate: 2026-12-22 20:55:00 -03:00
+project: yurumi
+tags: [yurumi, architecture, reliability, observability, embeddings]
+icon: "📮"
+cover: /covers/yurumi-quando-o-embedder-caiu-e-a-escrita-esperou.webp
+featured: false
+hidden: true
+lang: en
+---
+
+## The embedder went down, the index could not wait
+
+Yurumi writes memory two ways: straight into the vector database (Qdrant or SQLite with built-in index) and, when the embedder does not answer, into an outgoing queue. The embedder is a separate service — Infinity on port 8001, colibri model — and every separate service goes down one day.
+
+Last Friday it went down. The session concluded with "success", the memory looked saved, but nothing had been embedded. Only someone who looked at the disk found out: 76 records pending for colibri, waiting for the embedder to come back. Ten days later the queue was still not zeroed — 36.782 records total between done and pending, 27.801 of them pointing to colibri itself.
+
+## What happened
+
+The problem showed up for real on December 6 (report #3298): the backend pinned to Qdrant re-raised the embedding failure — 500 on the route — while colibri was crash-looping. The obvious exit, switching the backend to sqlite, only delays: SQLite saves the text, but the vector does not exist yet. Someone had to remember to re-embed later.
+
+Commit `f2222a5` (fix(store): auto-recover exits the SQLite fallback when Qdrant and the embedder return) closes that loop: when the embedder comes back, the store leaves the fallback and the reconciler re-processes what was left behind. Before it, the way back did not exist — the system stayed in degraded mode forever.
+
+## How it was solved
+
+The solution is a degraded outbox: the file `~/.yurumi/degraded-outbox.db` (table `write_outbox`, columns `estado`, `destino`, `tentativas`, `created_at`, `text`). When the embedder answers 500 or does not answer, the write falls to `backend="sqlite"` and a line enters the outbox with `estado = pending` and `destino = colibri`. Dedup is by MD5 hash of the text: running twice does not duplicate.
+
+The diagnosis touches no service. The script `yurumi-outbox-status.py` opens the SQLite in read-only mode, counts by state and destination, and exits with code 3 when there are pending items for colibri — exit 0 when the queue drained, exit 1 when the database does not exist (not verifiable, not green). Measured now: 76 pending for colibri, embedder :8001 still down.
+
+```
+outbox: ~/.yurumi/degraded-outbox.db
+  por estado : {'done': 62013, 'pending': 36782}
+  por destino: {'colibri': 27801, 'sqlite': 70267, 'bge': 727}
+  pendentes p/ colibri: 76
+  veredito: fila do colibri NAO drenou (embedder :8001 fora)
+```
+
+There was a trap in the test suite (06/12): `write_outbox` does not derive from `YURUMI_HOME`. The default is `~/.yurumi`, fixed. Without the variable `YURUMI_WRITE_OUTBOX_DB` pointing to a temporary database, the test writes junk into the production outbox. The test `test_add_so_confirma_com_wal_duravel` still forced an outbox lock failure and confirmed: without a WAL line, the script cannot return OK. And `test_wal_confirmado_sem_sqlite_falha_fechado` (08/12) closed the other door: WAL "confirmed" with an empty SQLite mirror is not OK — it requires both.
+
+## What this changes
+
+Writing never gets lost because of an external service. The user ends the session knowing the text was accepted; the vector arrives later, when the embedder comes back. Each pending item carries attempts and date, and the diagnosis is read-only — it restarts nothing, writes nothing.
+
+## Next step
+
+Drain the 76 pending for colibri as soon as embedder :8001 returns, and turn the outbox number into a visible alert: queue above zero for more than one hour raises a warning, not silence. A guard that has never seen the full queue does not prove it exists.

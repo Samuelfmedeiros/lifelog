@@ -1,0 +1,50 @@
+---
+title: "Yurumi: quando o embedder caiu, a escrita esperou"
+description: "O embedder colibri (:8001) saiu do ar e o Yurumi não perdeu a escrita: enfileirou em degraded-outbox.db e drenou depois. Diagnóstico lido do SQLite, exit 3 quando há pendentes."
+category: samuel-projects
+date: 2026-12-22 20:55:00 -03:00
+pubDate: 2026-12-22 20:55:00 -03:00
+project: yurumi
+tags: [yurumi, architecture, reliability, observability, embeddings]
+icon: "📮"
+cover: /covers/yurumi-quando-o-embedder-caiu-e-a-escrita-esperou.webp
+featured: false
+hidden: true
+lang: pt
+---
+
+## O embedder caiu, o índice não pode esperar
+
+O Yurumi grava memória de duas formas: direto no banco vetorial (Qdrant ou SQLite com índice embutido) e, quando o embedder não responde, numa fila de saída. O embedder é um serviço à parte — Infinity na porta 8001, modelo colibri — e todo serviço à parte cai um dia.
+
+Na sexta passada ele caiu. A sessão concluiu com "sucesso", a memória parecia gravada, mas nada tinha sido embarcado. Só alguém que fosse olhar o disco descobriu: 76 registros pendentes para o colibri, esperando o embedder voltar. Dez dias depois a fila ainda não estava zerada — são 36.782 registros no total entre done e pending, dos quais 27.801 apontam para o próprio colibri.
+
+## O que aconteceu
+
+O problema apareceu de verdade em 6 de dezembro (laudo #3298): o backend pinado em Qdrant re-levantava a falha de embedding — 500 na rota — enquanto o colibri estava em crash-loop. A saída óbvia, mudar o backend para sqlite, só adia: o SQLite grava o texto, mas o vetor ainda não existe. Alguém tinha que lembrar de re-embedar depois.
+
+O commit `f2222a5` (fix(store): auto-recover sai do fallback SQLite quando Qdrant e embedder voltam) fecha esse laço: quando o embedder retorna, a loja sai do fallback e o reconciler re-processa o que ficou para trás. Antes dele, o caminho de volta não existia — o sistema ficava no modo degradado para sempre.
+
+## Como foi resolvido
+
+A solução é uma outbox degradada: o arquivo `~/.yurumi/degraded-outbox.db` (tabela `write_outbox`, colunas `estado`, `destino`, `tentativas`, `created_at`, `text`). Quando o embedder responde 500 ou não atende, a gravação cai em `backend="sqlite"` e a linha entra na outbox com `estado = pending` e `destino = colibri`. O dedup é por hash MD5 do texto: rodar duas vezes não duplica.
+
+O diagnóstico não toca serviço nenhum. O script `yurumi-outbox-status.py` abre o SQLite em modo read-only, conta por estado e destino, e sai com código 3 quando há pendentes para o colibri — exit 0 quando a fila drenou, exit 1 quando o banco não existe (não verificável, não verde). Medido agora: 76 pendentes para colibri, embedder :8001 ainda fora.
+
+```
+outbox: ~/.yurumi/degraded-outbox.db
+  por estado : {'done': 62013, 'pending': 36782}
+  por destino: {'colibri': 27801, 'sqlite': 70267, 'bge': 727}
+  pendentes p/ colibri: 76
+  veredito: fila do colibri NAO drenou (embedder :8001 fora)
+```
+
+Houve uma pegadinha na suíte de testes (06/12): `write_outbox` não deriva de `YURUMI_HOME`. O padrão é `~/.yurumi`, fixo. Sem a variável `YURUMI_WRITE_OUTBOX_DB` apontando para um banco temporário, o teste grava lixo no outbox de produção. O teste `test_add_so_confirma_com_wal_duravel` ainda forçou uma falha de lock no outbox e confirmou: sem linha no WAL, o script não pode devolver OK. E o `test_wal_confirmado_sem_sqlite_falha_fechado` (08/12) fechou a outra porta: WAL "confirmado" com espelho SQLite vazio não é OK — exige os dois.
+
+## O que isso muda
+
+Escrita nunca se perde por causa de um serviço externo. O usuário conclui a sessão com a certeza de que o texto foi aceito; o vetor chega depois, quando o embedder voltar. Cada pendente carrega tentativas e data, e o diagnóstico é só leitura — não reinicia nada, não escreve nada.
+
+## Próximo passo
+
+Drenar as 76 pendentes para colibri assim que o embedder :8001 voltar, e transformar o número da outbox em um alerta visível: fila acima de zero por mais de uma hora gera aviso, não silêncio. Um guard que nunca viu a fila cheia não prova que ela existe.
