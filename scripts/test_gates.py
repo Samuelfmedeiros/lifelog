@@ -588,3 +588,21 @@ class TestValidateFatos:
         (repo / "ui" / "scripts" / "probe.mjs").write_text("// probe", encoding="utf-8")
         monkeypatch.setattr(self.vf, "repos", lambda: [repo])
         assert self.vf.path_exists("scripts/probe.mjs")
+
+    def test_exemplos_explicitos_de_fabricacao_nao_bloqueiam(self):
+        pt = (
+            "Passou com dados inventados: commits `a1b2c3d`, `4e5f6a7`, "
+            "scripts `verify-post-size.sh` que nao existem e "
+            "`src/components/PostQuality.test.ts` fora do acervo.\n"
+            "O commit `7d1868f0` e real.\n"
+        )
+        assert self.vf.shas_in(pt) == {"7d1868f0"}
+        assert self.vf.paths_in(pt) == set()
+        en = (
+            "Passed with invented data: commits `a1b2c3d`, `4e5f6a7`, "
+            "scripts `verify-post-size.sh` that do not exist and "
+            "`src/components/PostQuality.test.ts` outside the archive.\n"
+            "The commit `7d1868f0` is real.\n"
+        )
+        assert self.vf.shas_in(en) == {"7d1868f0"}
+        assert self.vf.paths_in(en) == set()

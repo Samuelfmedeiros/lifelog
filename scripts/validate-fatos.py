@@ -35,6 +35,7 @@ from __future__ import annotations
 import re
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -188,19 +189,24 @@ def _preencher_owners(shas) -> None:
     for s in faltam:
         _SHA_OWNERS[s] = []
     entrada = "\n".join(faltam) + "\n"
-    for repo in repos():
+    def _consulta(repo):
         try:
             r = subprocess.run(
                 ["git", "-C", str(repo), "cat-file", "--batch-check"],
                 input=entrada, capture_output=True, text=True,
             )
         except OSError:
-            continue
+            return repo, None
         if r.returncode != 0:
-            continue
+            return repo, None
         linhas = [l for l in r.stdout.splitlines() if l.strip()]
-        if len(linhas) != len(faltam):
-            # saida inesperada (repo corrompido?): cai no metodo por sha
+        return repo, linhas if len(linhas) == len(faltam) else None
+
+    # 99 repos em /mnt: serial levava minutos; 4 workers mantem o host folgado.
+    with ThreadPoolExecutor(max_workers=4) as ex:
+        resultados = list(ex.map(_consulta, repos()))
+    for repo, linhas in resultados:
+        if linhas is None:
             for s in faltam:
                 if not _SHA_OWNERS[s]:
                     p = subprocess.run(
@@ -238,7 +244,39 @@ DIGIT_COMMIT_RE = re.compile(
 LONG_HEX_RE = re.compile(r"\b[0-9a-f]{41,}\b")
 
 
+# Frases que DESCREVEM explicitamente dados inventados como exemplo de
+# fabricacao nao citam esses dados como fato (medido 22/12: post sobre a origem
+# do validate-fatos lista `a1b2c3d`, `4e5f6a7`, `verify-post-size.sh` e
+# `src/components/PostQuality.test.ts` como "dados inventados / nao existem").
+CONTEXTO_EXEMPLO_RE = re.compile(
+    r"inventad|invented|fabricad|fictici|made up|"
+    r"nao existe|não existe|do not exist|does not exist|inexistente|"
+    r"fora do acervo|outside the archive|placeholder|filler|example hash",
+    re.IGNORECASE,
+)
+FRONTEIRA_FRASE_RE = re.compile(r"\n+|(?<=[.!?])\s+(?=[A-ZÁÉÍÓÚÂÊÔÃÕÇ0-9])")
+
+
+def _mascara_exemplos(text: str) -> str:
+    """Apaga (com espacos, preservando offsets) frases que rotulam dados como inventados."""
+    out = list(text)
+    inicio = 0
+    for m in FRONTEIRA_FRASE_RE.finditer(text):
+        fim = m.start()
+        if CONTEXTO_EXEMPLO_RE.search(text[inicio:fim]):
+            for i in range(inicio, fim):
+                if out[i] != "\n":
+                    out[i] = " "
+        inicio = m.end()
+    if CONTEXTO_EXEMPLO_RE.search(text[inicio:]):
+        for i in range(inicio, len(text)):
+            if out[i] != "\n":
+                out[i] = " "
+    return "".join(out)
+
+
 def shas_in(text: str) -> set[str]:
+    text = _mascara_exemplos(text)
     found = _shas_letras(text)
     for m in DIGIT_COMMIT_RE.finditer(text):
         found.add(m.group(1))
@@ -286,7 +324,26 @@ def _shas_letras(text: str) -> set[str]:
 
 
 def paths_in(text: str) -> set[str]:
-    return {m.group(0) for m in PATH_RE.finditer(text)}
+    return {m.group(0) for m in PATH_RE.finditer(_mascara_exemplos(text))}
+
+
+_PATH_CACHE: dict[tuple[str, str], bool] = {}
+
+
+def _path_in_repo(repo: Path, cand: str) -> bool:
+    chave = (str(repo.resolve()), cand)
+    if chave in _PATH_CACHE:
+        return _PATH_CACHE[chave]
+    ok = (repo / cand).exists()
+    if not ok:
+        # existiu no historico? git log -- <path> responde mesmo se foi apagado
+        r = subprocess.run(
+            ["git", "-C", str(repo), "log", "--all", "--oneline", "-1", "--", cand],
+            capture_output=True,
+        )
+        ok = r.returncode == 0 and bool(r.stdout.strip())
+    _PATH_CACHE[chave] = ok
+    return ok
 
 
 def path_exists(rel: str) -> bool:
@@ -297,6 +354,8 @@ def path_exists(rel: str) -> bool:
     o post ser escrito — o post era verdadeiro quando nasceu. Reprovar isso
     pune o autor por descrever trabalho real.
     """
+    pares = []
+    vistos = set()
     for repo in repos():
         # Monorepos: o caminho citado no post e relativo ao app, nao a raiz
         # do repo (medido 21/12: Arachne em `ui/`, Capivara em `frontend/`).
@@ -307,14 +366,18 @@ def path_exists(rel: str) -> bool:
         if repo.name == "scripts" and rel.startswith("scripts/"):
             cands.append(rel[len("scripts/"):])
         for cand in cands:
-            if (repo / cand).exists():
+            chave = (str(repo.resolve()), cand)
+            if _PATH_CACHE.get(chave) is True:
                 return True
-            # existiu no historico? git log -- <path> responde mesmo se foi apagado
-            r = subprocess.run(
-                ["git", "-C", str(repo), "log", "--all", "--oneline", "-1", "--", cand],
-                capture_output=True,
-            )
-            if r.returncode == 0 and r.stdout.strip():
+            if chave not in vistos:
+                vistos.add(chave)
+                pares.append((repo, cand))
+    with ThreadPoolExecutor(max_workers=4) as ex:
+        futs = [ex.submit(_path_in_repo, r, c) for r, c in pares]
+        for f in as_completed(futs):
+            if f.result():
+                for g in futs:
+                    g.cancel()
                 return True
     return False
 
