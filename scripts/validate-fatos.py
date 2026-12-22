@@ -62,6 +62,11 @@ PATH_RE = re.compile(
     r"\b(?:scripts|src|api|public|e2e)/[A-Za-z0-9_./\-]+\.(?:py|mjs|js|ts|tsx|astro|sh|mdx|json|webp)\b"
 )
 
+# Prefixos de app dentro de monorepos (medido 21/12: `ui/` no Arachne e
+# `frontend/` no Capivara). path_exists tenta o caminho citado com e sem
+# esses prefixos antes de acusar arquivo inexistente.
+SUBDIR_PREFIXES = ("ui", "frontend")
+
 # Falso positivo conhecido: hex longo dentro de bloco de codigo que nao e commit.
 IGNORE_SHA = {
     # UUIDs, cores, e trechos de exemplo de documentacao
@@ -293,7 +298,9 @@ def path_exists(rel: str) -> bool:
     pune o autor por descrever trabalho real.
     """
     for repo in repos():
-        cands = [rel]
+        # Monorepos: o caminho citado no post e relativo ao app, nao a raiz
+        # do repo (medido 21/12: Arachne em `ui/`, Capivara em `frontend/`).
+        cands = [rel] + [f"{prefixo}/{rel}" for prefixo in SUBDIR_PREFIXES]
         # `~/.hermes/scripts` e o repo de scripts do ecossistema: um post que
         # cita `scripts/lifelog-push.sh` fala do arquivo na raiz desse repo
         # (medido 21/12: post 07/12 era acusado de arquivo inexistente).

@@ -581,3 +581,10 @@ class TestValidateFatos:
             encoding="utf-8",
         )
         assert self.vf.audit_post(post) == []
+
+    def test_path_de_monorepo_com_prefixo_ui(self, tmp_path, monkeypatch):
+        repo = tmp_path / "Arachne-src"
+        (repo / "ui" / "scripts").mkdir(parents=True)
+        (repo / "ui" / "scripts" / "probe.mjs").write_text("// probe", encoding="utf-8")
+        monkeypatch.setattr(self.vf, "repos", lambda: [repo])
+        assert self.vf.path_exists("scripts/probe.mjs")
