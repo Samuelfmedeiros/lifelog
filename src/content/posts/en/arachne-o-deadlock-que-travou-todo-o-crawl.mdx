@@ -1,0 +1,40 @@
+---
+title: "The janitor deadlock that took down the whole /crawl — and why /health stayed green"
+description: "POST /crawl stopped responding and requests hung for more than 1600 seconds, while the health check kept returning 200. The culprit was a non-reentrant asyncio.Lock in Arachne's browser pool janitor."
+date: 2026-12-24 12:00:00 -03:00
+pubDate: 2026-12-24 12:00:00 -03:00
+project: arachne
+tags: [arachne, crawl4ai, deadlock, asyncio, python, observability, debugging]
+cover: /covers/arachne-o-deadlock-que-travou-todo-o-crawl.webp
+featured: false
+hidden: true
+lang: en
+---
+
+POST /crawl stopped responding. Requests hung for more than 1600 seconds in /monitor/requests, the completed list came back empty, and the only sign of life was that a GET to an invalid URL still returned 400 in 0.09 seconds. Validation intact. The hang happened after it. And /health kept returning 200 — green — because it does not go through the browser pool.
+
+That is what commit 48ba75e1, from December 14, shows in the Arachne repository. Arachne runs a browser pool (crawl4ai-override/crawler_pool.py) with a janitor that wakes up every cycle — about 60 seconds after boot — and removes idle browsers. Inside that cycle, the janitor held the pool LOCK (an asyncio.Lock) and, still holding it, called reap_by_age(). The problem: reap_by_age() also tries to acquire the same asyncio.Lock. asyncio.Lock is not reentrant: whoever already holds it and asks again, waits forever. So on the janitor's first cycle, the lock was never released, every get_crawler() hung before logging a single line, and /crawl died silently.
+
+It was /monitor/requests that gave the problem away, not /health. There sat requests with status running accumulating time — 1600 seconds and climbing — while completed stayed empty. Because the janitor locked up before writing its first log line, there was no trace in any log file to follow; only the state of in-flight requests showed that something had stopped. And since /health returned 200, any alert based only on it would have stayed silent.
+
+The symptom was deceptive because the health check was not lying — it simply never touched the broken code. A load balancer watching only /health would have kept sending traffic to a service that was no longer crawling anything.
+
+The fix is easy to state and careful to apply: extract the cleanup body into a private function _reap_by_age_locked(now), turn reap_by_age() into a public wrapper that acquires the lock, and make the janitor call the _locked version while already inside the lock. The lock is acquired once per cycle and never re-acquired from within itself.
+
+```python
+LOCK = asyncio.Lock()
+
+async def janitor(now: float) -> None:
+    async with LOCK:
+        await _reap_by_age_locked(now)
+
+async def reap_by_age(now: float) -> None:
+    async with LOCK:
+        await _reap_by_age_locked(now)
+```
+
+After the fix, the proof was direct: /crawl responded in 0.91 seconds (example.com, 953 characters of markdown) and 0.78 seconds (httpbin.org/html, 3598 characters); browser reuse_rate reached 100; the promote event appeared in the janitor logs; and scrape_with_sidecar() inside the arachne-api container returned success=true after 300 seconds of timeout.
+
+The lesson is architectural, not luck. A non-reentrant lock held during a maintenance task is a silent trap: it does not take down the whole service, it takes down only the path that needs it, and it leaves health checks green while doing so. /health returning 200 is what made the incident slow to notice — the server was alive, but blind to the real work.
+
+The next step is to sweep the other places where the pool holds the LOCK during slow operations — browser start and close — and put a time cap (BROWSER_OP_TIMEOUT, already adopted at 45 seconds) on each one, so a hung operation never holds the pool lock forever.

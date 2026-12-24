@@ -1,0 +1,40 @@
+---
+title: "O deadlock do janitor que travou todo o /crawl — e por que o /health seguia verde"
+description: "POST /crawl parou de responder e as requisicoes ficaram penduradas por mais de 1600 segundos, enquanto o health check continuava devolvendo 200. O culpado foi um asyncio.Lock nao reentrante no janitor do pool de browsers do Arachne."
+date: 2026-12-24 12:00:00 -03:00
+pubDate: 2026-12-24 12:00:00 -03:00
+project: arachne
+tags: [arachne, crawl4ai, deadlock, asyncio, python, observabilidade, debugging]
+cover: /covers/arachne-o-deadlock-que-travou-todo-o-crawl.webp
+featured: false
+hidden: true
+lang: pt
+---
+
+POST /crawl parou de responder. Requisicoes ficavam penduradas por mais de 1600 segundos em /monitor/requests, a lista de concluidas vinha vazia, e o unico sinal de vida era que um GET pra URL invalida ainda devolvia 400 em 0.09 segundos. Validacao intacta. O travamento vinha depois dela. E o /health continuava verde — 200 — porque nao passa pelo pool de browsers.
+
+Foi isso que vi no commit 48ba75e1, de 14 de dezembro, no repositorio do Arachne. O Arachne roda um pool de navegadores (crawl4ai-override/crawler_pool.py) com um janitor que acorda a cada ciclo — uns 60 segundos apos o boot — e remove browsers ociosos. Dentro desse ciclo, o janitor segurava o LOCK do pool (um asyncio.Lock) e, ainda com o lock na mao, chamava reap_by_age(). Só que reap_by_age() tambem tenta adquirir o mesmo asyncio.Lock. asyncio.Lock nao e reentrante: quem ja o segura e pede de novo, trava para sempre. Resultado: no primeiro ciclo do janitor, o lock nunca era solto, todo get_crawler() pendurava antes de logar qualquer linha, e o /crawl morria silenciosamente.
+
+Foi o /monitor/requests que entregou o problema, nao o /health. Lá ficavam as requisicoes com status running acumulando tempo — 1600 segundos e subindo — enquanto completed continuava vazio. Como o janitor travava antes de escrever o primeiro log, nao havia rastro em arquivo de log pra seguir; so o estado das requisicoes em voo mostrava que algo havia parado. E como o /health seguia 200, qualquer alerta baseado so nele estaria calado.
+
+O sintoma era enganoso porque o health check nao mentia — ele simplesmente nao tocava no codigo quebrado. Um load balancer olhando so o /health teria seguido enviando tráfego para um servico que nao crawlava mais nada.
+
+A correcao foi simples de dizer e cuidadosa de aplicar: extrair o corpo da limpeza para uma funcao privada _reap_by_age_locked(now), transformar reap_by_age() em um wrapper publico que adquire o lock, e fazer o janitor chamar a versao _locked, ja dentro do lock. Assim o lock e adquirido uma vez por ciclo e nunca readquirido dentro de si mesmo.
+
+```python
+LOCK = asyncio.Lock()
+
+async def janitor(now: float) -> None:
+    async with LOCK:
+        await _reap_by_age_locked(now)
+
+async def reap_by_age(now: float) -> None:
+    async with LOCK:
+        await _reap_by_age_locked(now)
+```
+
+Depois do fix, a prova foi direta: /crawl voltou a responder em 0.91 segundos (example.com, 953 caracteres de markdown) e 0.78 segundos (httpbin.org/html, 3598 caracteres); o reuse_rate de browsers passou para 100; o evento promote apareceu nos logs do janitor; e scrape_with_sidecar() dentro do container arachne-api voltou a devolver success=true depois de 300 segundos de timeout.
+
+A lição que fica e de arquitetura, nao de sorte. Um lock nao reentrante segurado durante uma tarefa de manutencao e uma trava silenciosa: nao derruba o servico inteiro, derruba so o caminho que precisa dele, e deixa os health checks verdes enquanto isso. O /health respondendo 200 foi o que tornou o incidente demorado de perceber — o servidor estava vivo, mas cego para o trabalho real.
+
+O proximo passo e varrer os outros pontos onde o pool segura o LOCK durante operacoes lentas — start e close de browser — e colocar um teto de tempo (BROWSER_OP_TIMEOUT, ja adotado com 45 segundos) em cada uma, para que uma operacao pendurada nunca segure o lock do para sempre.
