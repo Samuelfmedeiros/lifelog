@@ -1,0 +1,53 @@
+---
+title: "LifeLog: resilience in static components and rendering"
+description: "How to structure static layouts and transitions without compromising design system robustness and mobile performance."
+category: samuel-projects
+date: 2026-12-24 08:00:00 -03:00
+pubDate: 2026-12-24 08:00:00 -03:00
+project: lifelog
+tags: [lifelog, architecture, frontend, css, astro]
+icon: "📖"
+cover: /covers/lifelog-resiliencia-nos-componentes-estaticos.webp
+featured: false
+hidden: true
+lang: en
+---
+
+## The challenge of keeping a static design system resilient
+
+Building a personal blog focused on static generation with high performance brings a peculiar set of architectural challenges. When most visitors consume content through mobile devices, any failure in visual hierarchy or the behavior of floating elements ceases to be an aesthetic detail and becomes a direct obstacle to reading.
+
+Over the project's evolution, the need to support multiple visual themes, dynamic color palette swaps, and bilingual navigation without heavy reloads required a deep review of how global and scoped styles are organized. The initial goal was simple: deliver a clean interface without intrusive elements like hamburger menus, ensuring the navigation bar and theme controls kept perfect horizontal alignment in any viewport.
+
+In practice, the encapsulation native to modern static-site compilers can generate subtle specificity conflicts when combined with theme variables injected globally. When a custom property receives a static value during component compilation, the theme override rules based on attributes on the root element simply lose their expected cascade effect. The lack of attention to these details resulted in silent overrides and unexpected behavior during palette swaps.
+
+## The evolution of style architecture and scope isolation
+
+The turning point in visual stability came when we realized that custom properties inlined by the style compiler conflict directly with light/dark theme rules globally applied. When a custom property gets a static value during component compilation, theme-override rules based on root attributes lose their cascade effect entirely.
+
+To diagnose and correct this behavior without relying on fragile workarounds based on overly generic selectors, we adopted a two-pillar strategy:
+
+1. **Explicit selector isolation:** Ensure theme adaptation rules increase specificity in a controlled way, preventing framework auto-scoping from ignoring global states.
+2. **Elimination of unnecessary inline dependencies:** Replace computed values with direct references to global custom properties in critical layout components such as the navigation bar and post cards.
+
+The excerpt below illustrates the pattern adopted to guarantee color consistency in interactive elements across different themes:
+
+```css
+/* Example of controlled specificity application for themes */
+[data-theme="light"] .filter-bar.filter-bar {
+  background: color-mix(in srgb, var(--color-bg) 92%, #000);
+  border-color: rgba(0, 0, 0, 0.08);
+}
+```
+
+This change eliminated cases where interactive elements ended up with low contrast or invisibility when toggling display mode, ensuring strict compliance with visual accessibility standards.
+
+## Impact on maintainability and automated tests
+
+Consolidating these guidelines stabilized the interface test suite, which today covers dozens of checks across different combinations of themes, languages, and viewports. With a more predictable codebase, time spent on manual cosmetic adjustments dropped drastically, freeing development cycles for structural improvements in the content engine and metadata indexing.
+
+In addition, the clear separation between presentation logic and data structure ensured that the static build — currently processing hundreds of pages per deploy cycle — runs without bottlenecks or pending compilation warnings.
+
+## Next steps in the reader experience
+
+With visual and structural foundations consolidated, current focus directs toward continuous optimization of dynamic content delivery and refinement of client-side textual search mechanisms. The priority remains radical simplicity: clean code, instant loading times, and absolute respect for the time of whoever accesses the archive.
