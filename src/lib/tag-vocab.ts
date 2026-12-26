@@ -176,6 +176,7 @@ export const TAG_VOCAB: TagDef[] = [
   { slug: 'guardrails' },
   { slug: 'hardening' },
   { slug: 'hash' },
+  { slug: 'held-out' },
   { slug: 'hermes' },
   { slug: 'hybrid', pt: 'Híbrida' },
   { slug: 'high-availability' },

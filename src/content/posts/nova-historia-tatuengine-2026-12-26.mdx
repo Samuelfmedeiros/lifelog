@@ -1,0 +1,66 @@
+---
+title: "TatuEngine — quando nenhum ajuste move o held-out"
+description: "Entre meados e o fim de dezembro, três tentativas no campo de fase não moveram a métrica de validação. A lição: quando nada sobe, a aposta de fundo precisa mudar, não o parâmetro."
+category: samuel-projects
+date: 2026-12-26 16:00:00 -03:00
+pubDate: 2026-12-26 16:00:00 -03:00
+project: tatuengine
+tags: [tatuengine, decision, estudos, held-out]
+icon: "🦔"
+cover: /covers/nova-historia-tatuengine-2026-12-26.webp
+featured: false
+hidden: true
+lang: 'pt'
+---
+
+## A parede depois do checkpoint
+
+Meados de dezembro o TatuEngine mudou como grava o checkpoint: agora salva em partes pequenas, sobe cada parte para o release automaticamente e apaga o local só depois de validar o download de volta. A cura funcionou. A próxima sessão baixa as partes, concatena e continua de onde parou, em vez de recomeçar do zero. Nada se perde porque a sessão morreu.
+
+O treino retomou e rodou por dias. Só que a métrica de validação no held-out não saiu do lugar.
+
+O held-out é o conjunto de dados que o modelo nunca viu durante o treino. É a métrica que responde se o sistema está generalizando ou apenas decorando os exemplos de treino. Quando ela trava, todos os outros números — perda de treino, curvas de convergência, tempo de step — continuam bonitos, mas não significam nada de novo para o usuário final.
+
+## O que aconteceu — três tentativas, nenhum ganho
+
+Entre 17 e 26 de dezembro, o time tentou mover essa métrica por três frentes diferentes. Todas partiram de uma hipótese razoável, e todas falharam.
+
+1. Travessia com geometria da onda no campo de phase. A ideia era fazer a busca de caminho seguir o formato da onda de pressão, não um padrão genérico. Não moveu a métrica.
+2. Correção de ressonância, lendo fase e amplitude da onda diretamente. Ajustou como o motor interpreta a energia do campo. Não moveu a métrica.
+3. Camadas paralelas opt-in com viés estático, não ganho. Acrescentou camadas de processamento que o modelo pode ou não usar. Não moveu a métrica.
+
+Cada uma gerou commit, teste e resultado. Todas deram negativo: o held-out continuou no mesmo ponto. Nenhuma das três moveu a métrica de validação.
+
+Na mesma semana, outro dado apareceu: o diagnóstico da fase 2 de SFT fechou a escada oficial. A família de modelos em avaliação divergiu — o caminho que vínhamos explorando se esgotou. Paralelamente, o script de SFT na nuvem foi retirado do versionamento: não faz mais sentido automatizar o treino de uma direção que não vai a lugar nenhum.
+
+Não tudo parou. Outras frentes avançaram: a página pública do c2 entrou no ar, e o vídeo semântico v0 levou sua suíte de testes E2E com fakes de 40% para 89% de cobertura. São avanços reais, mas não mudam o fato central: no eixo que importa, não houve movimento.
+
+## Como foi resolvido — mudando a aposta, não o parâmetro
+
+A decisão não foi "tentar uma quarta variação". Foi parar de bater na mesma parede.
+
+Quando nenhum ajuste de superfície move a métrica de validação, o problema não é o parâmetro — é a aposta de fundo. A rota que vínhamos explorando está esgotada. A recomendação agora é fundação nova: reavaliar do zero quais subsistemas carregar — sandbox de arquivos, agente autopoiético, inferência — e quais abandonar, antes de escrever qualquer código novo.
+
+## O que isso muda
+
+A lição é transferível para qualquer projeto longo: experimentos negativos são informação, não fracasso. O erro seria repetir a mesma variação esperando resultado diferente. Documentar cada tentativa negativa evita que alguém, daqui a dois meses, tente a terceira coisa de novo achando que é nova.
+
+O próximo ciclo do TatuEngine começa com a fundação, não com o remendo.
+
+## Próximo passo
+
+Definir o que entra na fundação nova: quais subsistemas sobrevivem à reavaliação e quais saem. Só depois disso, código. Enquanto isso, o checkpoint salvo em partes segue válido: se a sessão morrer amanhã, a próxima baixa o release e continua de onde parou.
+
+```python
+# O padrão que vamos adotar daqui em diante
+for tentativa in experimentos:
+    resultado = medir_validacao(tentativa)
+    if resultado.sem_ganho:
+        registrar_negativo(tentativa)  # evita repetir
+        continue
+    aplicar(tentativa)
+    break
+else:
+    # nenhum ajuste moveu a métrica: muda a aposta de fundo
+    nova_fundacao()
+```

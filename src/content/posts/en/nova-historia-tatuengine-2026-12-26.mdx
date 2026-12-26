@@ -1,0 +1,66 @@
+---
+title: "TatuEngine — when no adjustment moves the held-out"
+description: "Between mid and late December, three attempts in the phase field failed to move the validation metric. The lesson: when nothing goes up, the underlying bet needs to change, not the parameter."
+category: samuel-projects
+date: 2026-12-26 16:00:00 -03:00
+pubDate: 2026-12-26 16:00:00 -03:00
+project: tatuengine
+tags: [tatuengine, decision, estudos, held-out]
+icon: "🦔"
+cover: /covers/nova-historia-tatuengine-2026-12-26.webp
+featured: false
+hidden: true
+lang: 'en'
+---
+
+## The wall after the checkpoint
+
+In mid-December, TatuEngine changed how it writes checkpoints: now it saves in small parts, uploads each part to the release automatically, and deletes the local file only after validating the downloaded copy. The fix worked. The next session downloads the parts, concatenates them, and resumes where it left off, instead of starting from scratch. Nothing is lost just because a session dies.
+
+Training resumed and ran for days. But the validation metric on the held-out set did not budge.
+
+The held-out set is the data the model never saw during training. It is the metric that answers whether the system is generalizing or merely memorizing the training examples. When it stalls, every other number — training loss, convergence curves, step time — keeps looking fine, but none of it means anything new for the end user.
+
+## What happened — three attempts, no gain
+
+Between December 17 and 26, the team tried to move that metric on three different fronts. All started from a reasonable hypothesis, and all failed.
+
+1. Wave-geometry traversal in the phase field. The idea was to make path search follow the shape of the pressure wave, not a generic pattern. It did not move the metric.
+2. Resonance correction, reading phase and amplitude directly from the wave. It adjusted how the engine interprets field energy. It did not move the metric.
+3. Opt-in parallel layers with static bias, not gain. It added processing layers the model may or may not use. It did not move the metric.
+
+Each produced a commit, a test, and a result. All came back negative: the held-out stayed at the same point. None of the three moved the validation metric.
+
+In the same week, another signal appeared: the phase-2 SFT diagnosis closed the official ladder. The model family under evaluation diverged — the path we were exploring is exhausted. In parallel, the cloud SFT script was removed from version control: it no longer makes sense to automate training for a direction that leads nowhere.
+
+Not everything stopped. Other fronts advanced: the public c2 page went live, and the semantic video v0 took its E2E test suite with fakes from 40% to 89% coverage. These are real advances, but they do not change the central fact: on the axis that matters, there was no movement.
+
+## How it was resolved — changing the bet, not the parameter
+
+The decision was not to try a fourth variation. It was to stop banging against the same wall.
+
+When no surface-level adjustment moves the validation metric, the problem is not the parameter — it is the underlying bet. The route we were exploring is exhausted. The recommendation now is a new foundation: reassess from scratch which subsystems to keep — file sandbox, autopoeitic agent, inference — and which to drop — before writing any new code.
+
+## What this changes
+
+The lesson transfers to any long project: negative experiments are information, not failure. The mistake would be repeating the same variation expecting a different result. Documenting each negative attempt prevents someone, two months from now, trying the third thing again thinking it is new.
+
+The next TatuEngine cycle starts with the foundation, not the patch.
+
+## Next step
+
+Define what goes into the new foundation: which subsystems survive the reassessment and which are dropped. Only then, code. Meanwhile, the checkpoint saved in parts remains valid: if a session dies tomorrow, the next one downloads the release and resumes where it left off.
+
+```python
+# The pattern we will adopt from now on
+for attempt in experiments:
+    result = measure_validation(attempt)
+    if result.no_gain:
+        register_negative(attempt)  # avoid repeating
+        continue
+    apply(attempt)
+    break
+else:
+    # no adjustment moved the metric: change the underlying bet
+    new_foundation()
+```
