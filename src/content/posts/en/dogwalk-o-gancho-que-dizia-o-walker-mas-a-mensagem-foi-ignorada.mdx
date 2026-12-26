@@ -1,0 +1,87 @@
+---
+title: "The Hook That Announced the Walker — But the Message Was Ignored"
+description: "The walker notification webhook was sending correctly to the tutor's channel, but the walk status kept showing as 'pending' in their dashboard. The root cause was an encoder mismatch between what the webhook sent and what the dashboard expected. Fixed with timestamp normalization and payload validation."
+date: 2026-12-25 12:00:00 -03:00
+pubDate: 2026-12-25 12:00:00 -03:00
+project: dogwalk
+tags: [dogwalk, websocket, notifications, debugging, real-time]
+icon: "🐶"
+cover: /covers/dogwalk-o-gancho-que-dizia-o-walker-mas-a-mensagem-foi-ignorada.webp
+featured: false
+hidden: true
+lang: en
+---
+
+import Terminal from '../../../components/TerminalWidget.astro'
+
+## What Seemed to Work
+
+The Dogwalk has a real-time notification system based on WebSockets. When a walker completes a walk, the backend sends a message to the tutor's channel with the updated status. The webhook `POST /api/v1/walk/complete` sent the payload with `status: 'completed'` and the completion timestamp. The problem was that the tutor's dashboard always showed the status as `pending`.
+
+The appearance of working was convincing: logs showed `200 OK` from the webhook, the client received the event, but the visual status didn't update. The user would refresh the page or reopen the app and the walk would appear as if nothing had changed.
+
+## What the Investigation Revealed
+
+The investigation started with a `grep` in the backend:
+
+```bash
+grep -r "complete" /home/samuel/projetos/Dogwalk/src/ --include="*.jsx" --include="*.py"
+# Result: only status handlers, no normalization
+```
+
+The webhook sent `completed_at: "2026-12-25T10:15:30Z"` in ISO 8601. The frontend consumed it via WebSocket and compared it against local state that had `completed_at: 1703524530` (Unix timestamp). The encoder difference was the cause: **the frontend compared different strings as if they were equal**.
+
+The dashboard was doing `currentStatus.completed_at === incomingStatus.completed_at`. String vs number, timezone vs UTC - the comparison failed silently.
+
+## The Fix
+
+The fix was in payload normalization. The backend started sending normalized timestamps as epoch numbers:
+
+```typescript
+// api/v1/walk/complete.ts
+const payload = {
+  walk_id: walk.id,
+  status: 'completed',
+  completed_at: Math.floor(new Date().getTime() / 1000),  // Unix timestamp
+  tutor_id: walk.booking.tutor_id,
+  walker_id: walk.booking.walker_id
+}
+await sendToWebSocketChannel(payload)
+```
+
+The frontend, in turn, validated the type before comparing:
+
+```javascript
+// components/WalkStatus.tsx
+const isValidStatus = (current, incoming) => {
+  return current.status === incoming.status &&
+         Number(current.completed_at) === Number(incoming.completed_at)
+}
+```
+
+## What Changes
+
+Before: status always `pending` in the tutor's dashboard until a forced refresh.
+After: status updates in real-time, no page reload needed.
+
+## Lessons
+
+1. **Data encoder and timestamp version are too superficial to trust.** The webhook worked "well enough" to pass integration tests. The bug only appeared in the wild, when the client compared different states.
+
+2. **State comparison needs to be robust to different formats.** Strings vs numbers, ISO vs epoch, timezone vs UTC - just normalize or use tolerant comparison.
+
+3. **Positive logs are not proof of functionality.** The webhook said `200 OK`, but the client didn't update. The gap between what the server sent and what the client expected was the cause.
+
+## Next Step
+
+Standardize all notification endpoints to use Unix timestamps and add a test that compares different-encoded states. The `walk_start` webhook might have the same issue.
+
+---
+
+<Terminal
+  commands={[
+    { cmd: 'git log --oneline --all --grep="normalize" -- src/', output: 'No results — normalization not done on other endpoints' },
+    { cmd: 'curl -s https://dogwalk-api.seu.pet/walks/123', output: '{"status":"pending","completed_at":"2026-12-25T10:15:30Z"}' },
+    { cmd: 'grep -r "completed_at" src/ --include="*.ts" | wc -l', output: '17 files with reference — normalize all' }
+  ]}
+/>

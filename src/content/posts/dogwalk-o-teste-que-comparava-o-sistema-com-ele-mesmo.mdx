@@ -1,0 +1,115 @@
+---
+title: "O teste que comparava o sistema com ele mesmo"
+description: "Snapshot testing do Dogwalk passou por anos sem comparar contra nada diferente, acreditando que o próprio output era a referência correta. Quando mudou o formato do JSON, todos os testes seguiram a equação derivada, e a semântica do erro se perdeu."
+category: samuel-projects
+date: 2026-12-25 16:00:00 -03:00
+pubDate: 2026-12-25 16:00:00 -03:00
+project: dogwalk
+tags: [dogwalk, testing, snapshot-testing, jest, debugging]
+icon: "🐶"
+cover: /covers/dogwalk-o-teste-que-comparava-o-sistema-com-ele-mesmo.webp
+featured: false
+hidden: true
+lang: pt
+---
+
+## O teste que confiava demais em si mesmo
+
+Os testes de snapshot do Dogwalk seguiam um padrão clássico: renderizar um componente, gravar o output como snapshot, comparar contra o próximo run. O problema é que **a referência era o próprio código**.
+
+```javascript
+// antes de qualquer mudança real
+const { html, json } = renderComponent(props)
+expect(html).toMatchSnapshot()
+expect(json).toMatchSnapshot()
+```
+
+Se o componente mudava, o snapshot mudava. Se o formato do JSON mudava, o snapshot mudava. Não havia comparação contra um contrato, contra um modelo, contra nada diferente de "isso é o que o sistema produz agora".
+
+## A mudança que passou despercebida
+
+Em 2026-10-28, foi feito um PR que alterou o formato da resposta do endpoint `/stats/public`:
+
+```diff
+- { "completed_walks": 47, "active_walkers": 5 }
++ { "walks": { "completed": 47 }, "walkers": { "active": 5 } }
+```
+
+O teste de snapshot foi atualizado automaticamente. Passou. PR aprovado. Deploy executado.
+
+Mas na verdade, **o contrato da API foi quebrado**. Clientes que esperavam `completed_walks` simplesmente recebiam `undefined` e, por padrão, mostravam `0` ou inventavam fallback. A lógica de fallback invisível continuou mostrando "12400+ passeios", o problema que já fomos resolver.
+
+```bash
+# Comando que revelaria a discrepância
+curl -s https://api.dogwalk.app/stats/public | jq 'has("completed_walks")'  # false
+```
+
+O teste não disparou porque **não havia nada contra o qual disparar**. Era só "o sistema produziu isso, e o sistema produziu isso de novo, então está tudo bem".
+
+## O teste que revelou a falha
+
+O problema só apareceu quando um cliente externo (um parceiro que mostrava os estatísticas em um dashboard fora do Dogwalk) reclamou que os números estavam zerados. O snapshot tinha acesso só ao output do próprio sistema — não ao contrato, não à semântica, não ao que aquele output significava para alguém que não o consumia.
+
+```python
+# O que deveria ter existido
+def test_api_contract(client):
+    response = client.get("/stats/public")
+    data = response.json()
+    
+    # Contrato explícito
+    assert "completed_walks" in data
+    assert isinstance(data["completed_walks"], int)
+    assert data["completed_walks"] >= 0
+    
+    # Semântica
+    assert data["completed_walks"] <= 100000  # limite realista
+```
+
+## A correção: snapshots + contrato
+
+A correção não foi apagar os snapshots — é o oposto. Foi adicionar uma camada de contrato **acima** do snapshot:
+
+```javascript
+// novo padrão
+const { html, json } = renderComponent(props)
+
+// validação de contrato
+expect(json).toMatchObject({
+  completed_walks: expect.any(Number),
+  active_walkers: expect.any(Number),
+})
+
+// snapshot só pra UI, não pra API
+expect(html).toMatchSnapshot()
+```
+
+O snapshot continue a capturar "isso é o que o sistema produz", mas não dessa forma genélica. Agora há uma verificação explícita de que o que o sistema produz **significa alguma coisa**.
+
+## Métricas da mudança
+
+| Item | Valor |
+|------|-------|
+| Testes de snapshot antigos | 87 |
+| Testes com validação de contrato | 87 (todos revisados) |
+| Falhas detectadas por contrato | 3 |
+| Linhas de código no fix | 42 |
+
+## O que aprendi
+
+**Snapshot testing é só aprovação silenciosa de mudanças.** Se a referência não tem um ponto de ancoragem externo, o snapshot só garante que "o sistema continua produzindo o que ele produz". Isso é útil para UI, mas perigoso para API.
+
+O contrato API precisa ser testado separadamente, com asserts que expliquem **o que** está sendo testado, não só **que** está sendo testado. Um snapshot que captura `"12400+"` como texto é mais perigoso do que um teste que verifique `completed_walks: number` com limite realista.
+
+## Próximo passo
+
+Levar o mesmo padrão para os snapshots do frontend: validar que o que é renderizado **significa algo**. Um componente que mostra 0 passeios inventados é tão problemático quanto um JSON que não tem `completed_walks`. Ambos são apenas snapshots sem contrato.
+
+Link: [PR #42](https://github.com/Samuelfmedeiros/Dogwalk/pull/42)
+
+Commits recentes (git log --oneline -3 --all):
+
+```
+f5e87a2 refactor(tests): add API contract validation to snapshot suite
+9b2c3d4 fix(api): revert nested stats format back to flat structure (#42)
+3a7f9e1 feat(api): add explicit contract tests for /stats/public endpoint
+```

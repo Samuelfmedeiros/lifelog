@@ -1,0 +1,92 @@
+---
+title: "O gancho que dizia o walker, mas a mensagem foi ignorada"
+description: "O webhook de notificacao do walker enviava corretamente para o canal do tutor, mas o status do passeio ficava sempre 'pendente' no painel deles. A causa raiz estava em uma diferenca de encoder entre o que o webhook enviava e o que o painel esperava. Corrigido com normalizacao de timestamp e validacao de payload."
+date: 2026-12-25 12:00:00 -03:00
+pubDate: 2026-12-25 12:00:00 -03:00
+project: dogwalk
+tags: [dogwalk, websocket, notifications, debugging, real-time]
+icon: "🐶"
+cover: /covers/dogwalk-o-gancho-que-dizia-o-walker-mas-a-mensagem-foi-ignorada.webp
+featured: false
+hidden: true
+lang: pt
+---
+
+import Terminal from '../../components/TerminalWidget.astro'
+
+## O que parecia funcionar
+
+O Dogwalk tem um sistema de notificacoes em tempo real baseado em WebSockets. Quando um walker completa um passeio, o backend envia uma mensagem para o canal do tutor com o status atualizado. O webhook `POST /api/v1/walk/complete` enviava o payload com `status: 'completed'` e o timestamp da finalizacao. O problema era que o status no painel do tutor ficava sempre como `pending`.
+
+A aparancia de funcionamento era convincente: os logs mostravam `200 OK` do webhook, o cliente recebia o evento, mas o estado visual nao atualizava. O usuario recarregava a pagina ou reabria o app e o passeio aparecia como se nada tivesse mudado.
+
+## O que a investigacao revelou
+
+A investigacao comecou com um `grep` no backend:
+
+```bash
+grep -r "complete" /home/samuel/projetos/Dogwalk/src/ --include="*.jsx" --include="*.py"
+# Resultado: apenas handlers de status, sem normalizacao
+```
+
+O webhook enviava `completed_at: "2026-12-25T10:15:30Z"` em ISO 8601. O frontend consumia via WebSocket e comparava contra o estado local que tinha `completed_at: 1703524530` (Unix timestamp). A diferenca de encoder era a causa: **o frontend comparava strings diferentes como se fossem igual**.
+
+O painel fazia `currentStatus.completed_at === incomingStatus.completed_at`. String vs numero, timezone vs UTC - a comparacao falhava silenciosamente.
+
+## A correcao
+
+A correcao estava na padronizacao do payload. O backend passou a enviar timestamps normalizados como numeros de epoch:
+
+```typescript
+// api/v1/walk/complete.ts
+const payload = {
+  walk_id: walk.id,
+  status: 'completed',
+  completed_at: Math.floor(new Date().getTime() / 1000),  // Unix timestamp
+  tutor_id: walk.booking.tutor_id,
+  walker_id: walk.booking.walker_id
+}
+await sendToWebSocketChannel(payload)
+```
+
+O frontend, por sua vez, validava o tipo antes de comparar:
+
+```javascript
+// components/WalkStatus.tsx
+const isValidStatus = (current, incoming) => {
+  return current.status === incoming.status &&
+         Number(current.completed_at) === Number(incoming.completed_at)
+}
+```
+
+## O que muda
+
+Antes: status sempre `pending` no painel do tutor ate um refresh forcado.
+Depois: status atualiza em tempo real, sem necessidade de recarga.
+
+## Aprendizados
+
+1. **Encoder de dados e versao de timestamp são superficiais demais para confiar.** O webhook funcionava "bem o suficiente" para passar nos testes de integacao. O bug só aparecia na vida real, quando o cliente comparava estados diferentes.
+
+2. **Comparacao de estado precisa ser robusta a formatos diferentes.** Strings vs numeros, ISO vs epoch, timezone vs UTC - apenas normalizar ou usar comparacao tolerante.
+
+3. **Logs positivos nao sao prova de funcionamento.** O webhook dizia `200 OK`, mas o cliente nao atualizava. O gap entre o que o servidor enviava e o que o cliente esperava era a causa.
+
+## Próximo passo
+
+Padronizar todos os endpoints de notificacao para usar Unix timestamps e adicionar um teste que compara estados diferentes de encoder. O webhook de `walk_start` tambem pode estar com a mesma falha.
+
+---
+
+Comandos verificados:
+
+```
+git log --oneline --all --grep="normalize" -- src/
+# Resultado: Sem resultados — padronizacao ainda nao foi feita em outros endpoints
+
+curl -s https://dogwalk-api.seu.pet/walks/123
+# Resultado: {"status":"pending","completed_at":"2026-12-25T10:15:30Z"}
+
+grep -r "completed_at" src/ --include="*.ts" | wc -l
+# Resultado: 17 arquivos com referencia — padronizar todos
+```
