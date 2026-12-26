@@ -1,0 +1,56 @@
+---
+title: "The service that stopped on purpose"
+description: "The Capivara embedder showed warn on the services panel. Not a crash, not a false alarm: the memory-pressure-guard hibernated the service under memory thrashing, and bge-embedder (:8098) covered as fallback."
+category: samuel-projects
+date: 2026-12-26 12:00:00 -03:00
+pubDate: 2026-12-26 12:00:00 -03:00
+project: capivara
+tags: [capivara, monitoring, watchdog]
+icon: "⚙️"
+cover: /covers/capivara-o-servico-que-parou-de-proposito.webp
+featured: false
+hidden: true
+lang: en
+---
+
+## The service that stopped on purpose
+
+The Capivara services panel measures each host unit by what systemd actually reports: LoadState, ActiveState, SubState, NRestarts and MemoryCurrent. It does not guess, it does not infer from an HTTP port. A single measurement never becomes "crit" — same rule as the HTTP probe. Until then, everything was green on the weekly security gate.
+
+On November 26 at 22:40, the panel showed `embedder.service` as **warn**, not **crit**. The service was stopped, but the verdict did not drop to critical. It looked like a classification error, but it was the opposite: the service had stopped on purpose.
+
+## What the memory-pressure-guard did
+
+Under memory thrashing, the `memory-pressure-guard` detected pressure and hibernated `embedder.service`. The guard rule is clear: hibernation marked, the watch does not restart. The service stays stopped until someone decides what to do. Not an embedder failure, not a host crash — a survival decision by the system.
+
+The commit that recorded this in the hub inventory is `799c22f`, from November 27. `embedder` moved from `critico: true` to `critico: false`, with the comment that bge-embedder (:8098) covers the fallback. Stopped is not failure; warn.
+
+```javascript
+// embedder stopped by memory-pressure-guard (26/11 22:40) under thrashing:
+// hibernation marked (watch does not restart) — bge-embedder (:8098) covers fallback.
+// Stopped is not failure; warn.
+{ id: 'embedder', escopo: 'user', unidade: 'embedder.service', grupo: 'Dados', critico: false, dono: 'yurumi' },
+```
+
+## Why the security gate did not see it
+
+The weekly gate checks compliance: committed secrets, dangerous API patterns, sensitive data in logs. None of the three understands the execution semantics of a guard line. The scanner sees "systemctl call inside a condition" and passes — because alone, the call is harmless. The bug is born from the meeting of that line with control flow: the guard that decides to hibernate instead of letting it die.
+
+Compliance and investigation are different questions. The gate answers "does the code follow the standards?". The reviewer who walks the flow like an attacker answers "how do I break this?". Both are necessary; neither replaces the other.
+
+## What changes on the panel
+
+Before the change, a non-critical service stopped counted as a crash and dragged the hub verdict down to crit. Now, a deliberate stop becomes warn: visible degradation, alarm on the owner group, but no general panic. `vereditoServicos` still drops to crit only when there is real `crit` or `criticos_caidos` — critical services that actually went down.
+
+Another detail is `NRestarts`. A service that restarted 30 days ago is healthy now; alarming on history is a false positive. The inventory measures `MemoryCurrent`, but '[not set]' or empty never becomes zero: missing statistic is not a number. Each item enters the map only after being measured on the host (load=loaded), never by assumption.
+
+The test covering this is in `tests/svc.test.js`, in the block "embedder parado = warn (nao critico; hibernation por memory-pressure-guard eh fato)". It measures the inventory, runs `servicosRaw` with a simulated spawn, and confirms `embedder.estado` is `warn`, `r.crit` is zero, and the final verdict is `warn`.
+
+## What comes next
+
+The next step is to validate that bge-embedder (:8098) actually responds while embedder is hibernated, by measuring port :8098 instead of trusting systemd. Also review the other services marked non-critical in the inventory to confirm every `critico: false` corresponds to a real fallback — never a service the system cannot live without.
+
+A service stopped by its own decision is not a defect to hide. It is a fact to show, with the reason beside it.
+
+---
+

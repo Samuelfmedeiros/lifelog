@@ -1,0 +1,56 @@
+---
+title: "O serviço que parou de propósito"
+description: "O embedder do Capivara apareceu em warn no painel de serviços. Não era queda nem alarme falso: o memory-pressure-guard hibernou o serviço sob thrashing de memória, e o bge-embedder (:8098) entrou como fallback."
+category: samuel-projects
+date: 2026-12-26 12:00:00 -03:00
+pubDate: 2026-12-26 12:00:00 -03:00
+project: capivara
+tags: [capivara, monitoring, watchdog]
+icon: "⚙️"
+cover: /covers/capivara-o-servico-que-parou-de-proposito.webp
+featured: false
+hidden: true
+lang: pt
+---
+
+## O serviço que parou de propósito
+
+O painel de serviços do Capivara mede cada unidade do host pelo que o systemd realmente reporta: LoadState, ActiveState, SubState, NRestarts e MemoryCurrent. Não adivinha, não infere a partir da porta HTTP. Uma medição só nunca vira "crit" — mesma regra do probe HTTP. Até aqui, tudo verde no gate semanal de segurança.
+
+Em 26 de novembro às 22:40, o painel mostrou o `embedder.service` em **warn**, não em **crit**. O serviço estava parado, mas o veredito não desceu para crítico. Parecia um erro de classificação, mas era o oposto: o serviço tinha parado de propósito.
+
+## O que o memory-pressure-guard fez
+
+Sob thrashing de memória, o `memory-pressure-guard` detectou pressão e hibernou o `embedder.service`. A regra do guard é clara: hibernação marcada, o watch não religa. O serviço fica parado até alguém decidir o que fazer. Não é falha do embedder, não é queda do host — é uma decisão de sobrevivência do sistema.
+
+O commit que registrou isso no inventário do hub é o `799c22f`, de 27 de novembro. O `embedder` saiu de `critico: true` para `critico: false`, com o comentário de que o bge-embedder (:8098) cobre o fallback. Parado não é falha; warn.
+
+```javascript
+// embedder parou pelo memory-pressure-guard (26/11 22:40) sob thrashing:
+// hibernacao marcada (watch nao religa) — bge-embedder (:8098) cobre o fallback.
+// Parado nao eh falha; warn.
+{ id: 'embedder', escopo: 'user', unidade: 'embedder.service', grupo: 'Dados', critico: false, dono: 'yurumi' },
+```
+
+## Por que o gate de segurança não viu
+
+O gate semanal confere conformidade: segredo commitado, padrão de API perigoso, log de dado sensível. Nenhum dos três entende a semântica de execução de uma linha de guarda. O scanner vê "chamada de systemctl dentro de uma condição" e passa batido — porque, sozinha, a chamada é inofensiva. O bug nasce do encontro da linha com o fluxo de controle: o guard que decide hibernar em vez de deixar morrer.
+
+Conformidade e investigação são perguntas diferentes. O gate responde "o código segue os padrões?". O revisor que percorre o fluxo como um atacante responde "como eu quebro isso?". Ambos são necessários; nenhum substitui o outro.
+
+## O que muda no painel
+
+Antes da mudança, um serviço não-critico parado contava como queda e derrubava o veredito do hub para crit. Agora, parado deliberado vira warn: degradação visível, alarme no grupo dono, mas não pânico geral. O `vereditoServicos` continua descer para crit apenas quando há `crit` real ou `criticos_caidos` — serviços críticos que realmente caíram.
+
+Outro detalhe é o `NRestarts`. Um serviço que reiniciou há 30 dias é saudável agora; alarme por histórico é falso positivo. O inventário mede `MemoryCurrent`, mas '[not set]' ou vazio nunca vira zero: estatística ausente não é número. Cada item entra no mapa só depois de medido no host (load=loaded), nunca por suposição.
+
+O teste que cobre isso está em `tests/svc.test.js`, no bloco "embedder parado = warn (nao critico; hibernation por memory-pressure-guard eh fato)". Ele mede o inventário, roda `servicosRaw` com um spawn simulado, e confirma que `embedder.estado` é `warn`, `r.crit` é zero, e o veredito final é `warn`.
+
+## O que vem a seguir
+
+O próximo passo é validar que o bge-embedder (:8098) realmente responde quando o embedder está hibernado, medindo a porta :8098 em vez de confiar no systemd. Também revisar os outros serviços marcados como não-criticos no inventário para confirmar que cada `critico: false` corresponde a um fallback de verdade — nunca a um serviço que o sistema não pode viver sem.
+
+Um serviço parado por decisão própria não é um defeito a esconder. É um fato a mostrar, com o motivo ao lado.
+
+---
+
