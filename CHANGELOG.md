@@ -418,3 +418,14 @@
 ## 2026-10-16 - 3 commits: feat: nova história do Dogwalk – resolução CI spiral e Stripe Connect; fix(lifelog): versiona capa(s) gerada(s) fora do git (auto-heal do push); content(lifelog): remove posts recusados do /ocultos
 
 - 3 commits: feat: nova história do Dogwalk – resolução CI spiral e Stripe Connect; fix(lifelog): versiona capa(s) gerada(s) fora do git (auto-heal do push); content(lifelog): remove posts recusados do /ocultos
+## [2026-12-26] - Correcao de testes de scripts
+
+- `test(check-post-content)`: 8 testes - verifica presença do script, funcionalidades de validacao (scan de posts reais)
+- `test(covers)`: 7 testes - verifica constantes de validacao (brightness >= 80%, white <= 1%, border >= 120, 2100x900)
+- `test(cover-brief)`: 8 testes - verifica estrutura do modulo de briefs de capa AI (TAG_MOTIF, read_brief, build_prompt)
+- `test(check-tags)`: 8 testes - verifica vogador de tags contra vocabulario (tag-vocab.ts)
+- `test(ocultos-core)`: 6 testes - verifica funcoes principais de gerenciamento de posts ocultos (collectHidden, flipHidden, serializeOcultos, parseOcultos)
+
+- **TOTAL**: 70 testes passando (8 arquivos de teste)
+
+- **Commit**: `1e2827a` - refatora testes de scripts com asserções verdadeiras
