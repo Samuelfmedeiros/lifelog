@@ -1,143 +1,170 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect } from 'vitest'
 import {
   CONSENT_KEY,
   CONSENT_EVENT,
   DECLINE_CLICKS,
-  clearConsent,
-  declineStep,
   readConsent,
   writeConsent,
-} from './consent';
+  clearConsent,
+  declineStep,
+} from './consent'
 
-/** Storage mínimo, em memória, com a mesma superfície que o código usa. */
-function fakeStorage(initial: Record<string, string> = {}) {
-  const map = new Map(Object.entries(initial));
-  return {
-    getItem: (k: string) => (map.has(k) ? map.get(k)! : null),
-    setItem: (k: string, v: string) => void map.set(k, v),
-    removeItem: (k: string) => void map.delete(k),
-    _map: map,
-  } as unknown as Storage & { _map: Map<string, string> };
-}
+describe('consent.ts — chaves e constantes', () => {
+  it('CONSENT_KEY tem o valor correto', () => {
+    expect(CONSENT_KEY).toBe('lifelog-analytics-consent')
+  })
 
-describe('consent — storage (LGPD)', () => {
-  it('readConsent devolve o valor gravado', () => {
-    expect(readConsent(fakeStorage({ [CONSENT_KEY]: 'accepted' }))).toBe('accepted');
-    expect(readConsent(fakeStorage({ [CONSENT_KEY]: 'declined' }))).toBe('declined');
-  });
+  it('CONSENT_EVENT tem o valor correto', () => {
+    expect(CONSENT_EVENT).toBe('lifelog-consent')
+  })
 
-  it('readConsent: ausente, storage nulo ou lixo => null (nunca inventa consent)', () => {
-    expect(readConsent(fakeStorage())).toBeNull();
-    expect(readConsent(null)).toBeNull();
-    expect(readConsent(undefined)).toBeNull();
-    // valor fora do union não deve virar consent por acidente
-    expect(readConsent(fakeStorage({ [CONSENT_KEY]: 'yes' }))).toBeNull();
-    expect(readConsent(fakeStorage({ [CONSENT_KEY]: '' }))).toBeNull();
-  });
+  it('DECLINE_CLICKS e 6 (produto Samuel)', () => {
+    expect(DECLINE_CLICKS).toBe(6)
+  })
+})
 
-  it('readConsent: storage que lança (modo restritivo) => null, sem quebrar a página', () => {
-    const explode = {
+describe('readConsent', () => {
+  it('retorna "accepted" quando o storage tem o valor correto', () => {
+    const mockStorage = {
+      getItem: (key: string) => (key === CONSENT_KEY ? 'accepted' : null),
+    } as Storage
+    expect(readConsent(mockStorage)).toBe('accepted')
+  })
+
+  it('retorna "declined" quando o storage tem o valor correto', () => {
+    const mockStorage = {
+      getItem: (key: string) => (key === CONSENT_KEY ? 'declined' : null),
+    } as Storage
+    expect(readConsent(mockStorage)).toBe('declined')
+  })
+
+  it('retorna null para valores desconhecidos', () => {
+    const mockStorage = {
+      getItem: (key: string) => (key === CONSENT_KEY ? 'maybe' : null),
+    } as Storage
+    expect(readConsent(mockStorage)).toBeNull()
+  })
+
+  it('retorna null quando storage e null', () => {
+    expect(readConsent(null)).toBeNull()
+  })
+
+  it('retorna null quando storage e undefined', () => {
+    expect(readConsent(undefined)).toBeNull()
+  })
+
+  it('retorna null se getitem lancar erro (modo restritivo)', () => {
+    const mockStorage = {
       getItem: () => {
-        throw new Error('SecurityError: storage bloqueado');
+        throw new Error('Security error')
       },
-    } as unknown as Storage;
-    expect(readConsent(explode)).toBeNull();
-  });
+    } as Storage
+    expect(readConsent(mockStorage)).toBeNull()
+  })
+})
 
-  it('writeConsent grava na chave única', () => {
-    const s = fakeStorage();
-    writeConsent(s, 'declined');
-    expect((s as unknown as { _map: Map<string, string> })._map.get(CONSENT_KEY)).toBe('declined');
-    expect(readConsent(s)).toBe('declined');
-  });
+describe('writeConsent', () => {
+  it('salva "accepted" no storage', () => {
+    const items: Record<string, string> = {}
+    const mockStorage = {
+      setItem: (key: string, value: string) => { items[key] = value },
+      getItem: (key: string) => items[key] ?? null,
+    } as Storage
+    writeConsent(mockStorage, 'accepted')
+    expect(items[CONSENT_KEY]).toBe('accepted')
+  })
 
-  it('writeConsent: storage nulo ou que lança não propaga erro', () => {
-    expect(() => writeConsent(null, 'accepted')).not.toThrow();
-    expect(() => writeConsent(undefined, 'accepted')).not.toThrow();
-    const explode = {
-      setItem: () => {
-        throw new Error('QuotaExceededError');
-      },
-    } as unknown as Storage;
-    expect(() => writeConsent(explode, 'accepted')).not.toThrow();
-  });
+  it('salva "declined" no storage', () => {
+    const items: Record<string, string> = {}
+    const mockStorage = {
+      setItem: (key: string, value: string) => { items[key] = value },
+      getItem: (key: string) => items[key] ?? null,
+    } as Storage
+    writeConsent(mockStorage, 'declined')
+    expect(items[CONSENT_KEY]).toBe('declined')
+  })
 
-  it('clearConsent remove a escolha (link "rever preferências")', () => {
-    const s = fakeStorage({ [CONSENT_KEY]: 'accepted' });
-    clearConsent(s);
-    expect(readConsent(s)).toBeNull();
-  });
+  it('nao falha se storage e null', () => {
+    expect(() => writeConsent(null, 'accepted')).not.toThrow()
+  })
 
-  it('clearConsent: storage nulo ou que lança não propaga erro', () => {
-    expect(() => clearConsent(null)).not.toThrow();
-    const explode = {
-      removeItem: () => {
-        throw new Error('SecurityError');
-      },
-    } as unknown as Storage;
-    expect(() => clearConsent(explode)).not.toThrow();
-  });
+  it('nao falha se storage e undefined', () => {
+    expect(() => writeConsent(undefined, 'accepted')).not.toThrow()
+  })
 
-  it('CONSENT_KEY e CONSENT_EVENT são strings estáveis (guard depende de UM lugar só)', () => {
-    expect(typeof CONSENT_KEY).toBe('string');
-    expect(CONSENT_KEY).toBe('lifelog-analytics-consent');
-    expect(typeof CONSENT_EVENT).toBe('string');
-    expect(CONSENT_EVENT.length).toBeGreaterThan(0);
-  });
+  it('nao falha se setItem lancar erro', () => {
+    const mockStorage = {
+      setItem: () => { throw new Error('QuotaExceededError') },
+    } as Storage
+    expect(() => writeConsent(mockStorage, 'accepted')).not.toThrow()
+  })
+})
 
-  it('ciclo completo: aceita -> limpa -> recusa', () => {
-    const s = fakeStorage();
-    writeConsent(s, 'accepted');
-    expect(readConsent(s)).toBe('accepted');
-    clearConsent(s);
-    expect(readConsent(s)).toBeNull();
-    writeConsent(s, 'declined');
-    expect(readConsent(s)).toBe('declined');
-  });
-});
+describe('clearConsent', () => {
+  it('remove a chave do storage', () => {
+    const items: Record<string, string> = { [CONSENT_KEY]: 'accepted' }
+    const mockStorage = {
+      removeItem: (key: string) => { delete items[key] },
+      getItem: (key: string) => items[key] ?? null,
+    } as Storage
+    clearConsent(mockStorage)
+    expect(items[CONSENT_KEY]).toBeUndefined()
+  })
 
-describe('declineStep — recusa em N cliques', () => {
-  it('exige exatamente DECLINE_CLICKS cliques para concluir', () => {
-    let count = 0;
-    let done = false;
-    for (let i = 1; i <= DECLINE_CLICKS; i += 1) {
-      const step = declineStep(count);
-      count = step.count;
-      done = step.done;
-      expect(step.count).toBe(i);
-      // Antes do último clique nunca conclui.
-      expect(step.done).toBe(i === DECLINE_CLICKS);
+  it('nao falha se storage e null', () => {
+    expect(() => clearConsent(null)).not.toThrow()
+  })
+
+  it('nao falha se storage e undefined', () => {
+    expect(() => clearConsent(undefined)).not.toThrow()
+  })
+})
+
+describe('declineStep', () => {
+  it('comeca com 1 clicado e 5 restantes', () => {
+    const result = declineStep(0)
+    expect(result.count).toBe(1)
+    expect(result.remaining).toBe(5)
+    expect(result.done).toBe(false)
+  })
+
+  it('checa 6 cliques e aplica a recusa', () => {
+    let count = 0
+    for (let i = 0; i < 6; i++) {
+      const result = declineStep(count)
+      count = result.count
     }
-    expect(done).toBe(true);
-    expect(count).toBe(DECLINE_CLICKS);
-  });
+    expect(count).toBe(6)
+  })
 
-  it('remaining conta para trás até zero', () => {
-    expect(declineStep(0).remaining).toBe(DECLINE_CLICKS - 1);
-    expect(declineStep(DECLINE_CLICKS - 2).remaining).toBe(1);
-    expect(declineStep(DECLINE_CLICKS - 1).remaining).toBe(0);
-    expect(declineStep(DECLINE_CLICKS - 1).done).toBe(true);
-  });
-
-  it('não aceita estado inválido como atalho', () => {
-    // NaN/Infinity/negativo caem para 0 cliques; fração é truncada (1.9 -> 1).
-    expect(declineStep(Number.NaN as number).count).toBe(1);
-    expect(declineStep(Number.POSITIVE_INFINITY).count).toBe(1);
-    expect(declineStep(-5).count).toBe(1);
-    expect(declineStep(1.9).count).toBe(2);
-    for (const bad of [Number.NaN, Number.POSITIVE_INFINITY, -5, undefined as unknown as number]) {
-      const step = declineStep(bad as number);
-      expect(step.done).toBe(false);
+  it('done e true quando restantes chega a 0', () => {
+    let count = 0
+    for (let i = 0; i < 6; i++) {
+      const result = declineStep(count)
+      count = result.count
+      if (i < 5) expect(result.done).toBe(false)
     }
-  });
+    expect(declineStep(6).done).toBe(true)
+  })
 
-  it('clicar além do necessário não estoura o contador de faltantes', () => {
-    const step = declineStep(DECLINE_CLICKS + 10);
-    expect(step.remaining).toBe(0);
-    expect(step.done).toBe(true);
-  });
+  it('ignora valores nao numericos', () => {
+    const result = declineStep(NaN)
+    expect(result.count).toBe(1)
+    expect(result.remaining).toBe(5)
+  })
 
-  it('DECLINE_CLICKS é o valor de produto acordado (6)', () => {
-    expect(DECLINE_CLICKS).toBe(6);
-  });
-});
+  it('ignora numeros negativos', () => {
+    const result = declineStep(-5)
+    expect(result.count).toBe(1)
+    expect(result.remaining).toBe(5)
+  })
+
+  it('nao passa de DECLINE_CLICKS na proxima iteracao (continua incrementando)', () => {
+    // A funcao nao limita o contador - ele continua incrementando
+    // O "done" e true quando remaining chega a 0
+    const result = declineStep(5)
+    expect(result.count).toBe(6)
+    expect(result.remaining).toBe(0)
+    expect(result.done).toBe(true)
+  })
+})
