@@ -1,0 +1,49 @@
+---
+title: "Verificação formal não é compreensão: o que o Lean e o comunicado do Clay ensinam sobre validar agentes de IA"
+description: "O Lean certificou provas de IA para três Problemas do Milênio; o comunicado do Clay explica por que verificação não é compreensão."
+date: 2026-12-27 12:00:00 -03:00
+pubDate: 2026-12-27 12:00:00 -03:00
+project: descobertas
+lang: pt
+tags: [descobertas, ai, validation, reasoning, agents, testing]
+icon: "💡"
+cover: /covers/checklist-agente-que-nao-mente.webp
+featured: false
+hidden: false
+---
+
+No fim de 2026, manchetes anunciaram que o assistente de provas Lean — iniciado em 2013 por Leonardo de Moura — teria ajudado a resolver três Problemas do Milênio de uma só vez. Como quase sempre acontece quando matemática pesada vira notícia, o sinal técnico é real, mas a manchete infla o estado das coisas.
+
+A verdade é mais interessante — e muito mais útil para quem projeta sistemas com agentes de IA.
+
+## O que foi verificado (e o que não foi)
+
+Primeiro, a desinflação necessária: o Clay Mathematics Institute não concedeu nenhum prêmio novo. O único Problema do Milênio oficialmente resolvido continua sendo a Conjectura de Poincaré (Grigori Perelman, 2010, prêmio recusado). No comunicado de 23 de dezembro de 2026, o próprio instituto foi direto: a compreensão humana rigorosa desses resultados será "indubitavelmente árdua".
+
+O que de fato aconteceu em 2026 envolve o uso de Lean 4 para certificar provas formais geradas ou reduzidas com auxílio de IA:
+
+ * Riemann (nov/2026): redução de ~17 milhões para ~76 mil linhas em poucos dias, com verificação por múltiplos checkers independentes (nanoda, con-leche, lean4lean e Lean+Mathlib em 21/11).
+ * Navier–Stokes (set/2026): anúncio de blowup com certificados em Lean, ainda sem revisão por pares.
+ * BSD (dez/2026): apenas a parte de rank (weak BSD) e finitude de Sha (com 40 verificações checadas no MIT em 20/12); o coeficiente principal permanece indeterminado.
+
+## O erro de categoria: "o verificador aceitou" ≠ "o problema está resolvido"
+
+Aqui entra o alerta que Leonardo de Moura, Kevin Buzzard e Lawrence Paulson vêm repetindo: verificação mecânica não é compreensão matemática, e também não garante sozinha que o enunciado formalizado corresponde ao problema original.
+
+Até o próprio verificador falha: bugs no kernel do Lean foram identificados com ajuda de sistemas automatizados da OpenAI, com potencial de aprovar demonstrações inválidas, exigindo correção em agosto de 2026.
+
+Se isso acontece no ambiente mais rigoroso que existe — um proof assistant matemático —, imagine o tamanho da brecha quando um agente de código diz "todos os testes passaram".
+
+## A lição de arquitetura para agentes de IA
+
+O valor prático desse episódio não está em "resolver Problemas do Milênio automaticamente", e sim no padrão de pipeline que emerge dele:
+
+Gerar → Verificar formalmente → Comparar enunciado (comparator) → Revisão humana
+
+Traduzido para engenharia de software e pipelines de agentes (o mesmo princípio por trás de gates binários com prova negativa, como no ai-test-loop):
+
+ * Nunca confie em um verificador único. Na verificação formal, usaram nanoda, con-leche, lean4lean e o kernel padrão em paralelo. Em software, um único suite de testes escrito pelo mesmo modelo que escreveu o código cria um ponto cego.
+ * Crie um comparator de enunciado. Compilar e passar no teste não prova que o agente resolveu o que foi pedido — às vezes ele relaxou a especificação, mockou o caminho crítico ou tratou um caso diferente. Um comparator isolado fecha exatamente esse vão entre "passou" e "é fiel ao contrato".
+ * Compressão não substitui revisão. Reduzir milhões de linhas para dezenas de milhares (compressão de ~200×) torna o artefato inspecionável, mas a aceitação final continua dependendo de revisão humana — seja na matemática, seja em produção.
+
+Fontes: Brasil 247 / Folha de S.Paulo (27/12/2026), Nature, G1, comunicados do Clay Mathematics Institute (4/12 e 23/12/2026), blog Lean/Mathlib (21/11/2026), MIT (math.mit.edu/~drew/openai-bsd) e repositório github.com/openai/math.

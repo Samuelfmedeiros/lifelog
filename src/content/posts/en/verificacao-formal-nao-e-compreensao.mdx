@@ -1,0 +1,49 @@
+---
+title: "Formal verification is not understanding: what Lean and the Clay statement teach about validating AI agents"
+description: "Lean certified AI proofs for three Millennium Problems; Clay's statement explains why checking is not understanding."
+date: 2026-12-27 12:00:00 -03:00
+pubDate: 2026-12-27 12:00:00 -03:00
+project: descobertas
+lang: en
+tags: [descobertas, ai, validation, reasoning, agents, testing]
+icon: "💡"
+cover: /covers/checklist-agente-que-nao-mente.webp
+featured: false
+hidden: false
+---
+
+In late 2026, headlines announced that the Lean proof assistant — started in 2013 by Leonardo de Moura — had helped solve three Millennium Prize Problems at once. As almost always happens when heavy mathematics turns into news, the technical signal is real, but the headline inflates the state of things.
+
+The truth is more interesting — and far more useful to anyone designing systems with AI agents.
+
+## What was verified (and what was not)
+
+First, the necessary deflation: the Clay Mathematics Institute awarded no new prize. The only officially resolved Millennium Problem remains the Poincaré Conjecture (Grigori Perelman, 2010, prize declined). In its statement of 23 December 2026, the institute was direct: rigorous human understanding of these results will be "undoubtedly arduous".
+
+What actually happened in 2026 involved using Lean 4 to certify formal proofs generated or reduced with AI assistance:
+
+ * Riemann (Nov 2026): reduction from ~17 million to ~76 thousand lines in a few days, verified by multiple independent checkers (nanoda, con-leche, lean4lean and Lean+Mathlib on 21/11).
+ * Navier–Stokes (Sep 2026): announcement of a finite-time blowup with Lean certificates, still without peer review.
+ * BSD (Dec 2026): only the rank part (weak BSD) and finiteness of Sha (40 checks verified at MIT on 20/12); the leading coefficient remains undetermined.
+
+## The category error: "the verifier accepted it" ≠ "the problem is solved"
+
+This is where the warning repeated by Leonardo de Moura, Kevin Buzzard and Lawrence Paulson comes in: mechanical verification is not mathematical understanding, and by itself it does not guarantee that the formalized statement matches the original problem.
+
+Even the verifier itself fails: bugs in the Lean kernel were identified with help from automated OpenAI systems, with the potential to approve invalid proofs, requiring a fix in August 2026.
+
+If that happens in the most rigorous environment that exists — a mathematical proof assistant — imagine the size of the gap when a coding agent says "all tests passed".
+
+## The architectural lesson for AI agents
+
+The practical value of this episode is not "solving Millennium Problems automatically", but the pipeline pattern that emerges from it:
+
+Generate → Verify formally → Compare the statement (comparator) → Human review
+
+Translated to software engineering and agent pipelines (the same principle behind binary gates with negative proof, as in ai-test-loop):
+
+ * Never rely on a single verifier. In formal verification they ran nanoda, con-leche, lean4lean and the standard kernel in parallel. In software, a single test suite written by the same model that wrote the code creates a blind spot.
+ * Build a statement comparator. Compiling and passing tests does not prove the agent solved what was asked — sometimes it relaxed the specification, mocked the critical path or handled a different case. An isolated comparator closes exactly the gap between "passed" and "faithful to the contract".
+ * Compression does not replace review. Reducing millions of lines to tens of thousands (~200× compression) makes the artifact inspectable, but final acceptance still depends on human review — in mathematics as in production.
+
+Sources: Brasil 247 / Folha de S.Paulo (27/12/2026), Nature, G1, Clay Mathematics Institute statements (4/12 and 23/12/2026), Lean/Mathlib blog (21/11/2026), MIT (math.mit.edu/~drew/openai-bsd) and github.com/openai/math.
