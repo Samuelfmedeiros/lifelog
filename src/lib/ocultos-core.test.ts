@@ -1,6 +1,15 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+
+vi.mock('node:fs', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:fs')>();
+  return {
+    ...actual,
+    writeFileSync: vi.fn(),
+  };
+}, { hoisted: true });
+
 import {
   serializeOcultos,
   parseOcultos,
@@ -8,6 +17,7 @@ import {
   removePosts,
   createGithubCommitter,
   collectHidden,
+  regenerateDataFile,
   POSTS_DIR,
 } from '../../scripts/ocultos-core.mjs';
 import { twinCandidates } from '../../api/liberar.mjs';
@@ -272,5 +282,26 @@ describe('collectHidden (coleta do diretório real de posts)', () => {
       expect(new Set(p.langs).size).toBe(p.langs.length);
       for (const rel of p.paths) expect(rel.endsWith('.mdx')).toBe(true);
     }
+  });
+});
+
+describe('regenerateDataFile (escreve o arquivo de dados)', () => {
+  it('chama writeFileSync com DATA_PATH, conteudo serializado e utf-8, e retorna a contagem', () => {
+    (writeFileSync as ReturnType<typeof vi.fn>).mockClear();
+
+    const count = regenerateDataFile();
+
+    expect(typeof count).toBe('number');
+    expect(count).toBeGreaterThanOrEqual(0);
+    expect(writeFileSync).toHaveBeenCalledTimes(1);
+    expect(writeFileSync).toHaveBeenCalledWith(
+      expect.stringContaining('ocultos-data.mjs'),
+      expect.stringContaining('export default '),
+      'utf-8'
+    );
+
+    // O conteudo escrito deve ser idêntico a serializeOcultos(collectHidden())
+    const expected = serializeOcultos(collectHidden());
+    expect(writeFileSync).toHaveBeenCalledWith(expect.any(String), expected, 'utf-8');
   });
 });

@@ -6,6 +6,7 @@ import {
   getPaletteById,
   getSavedPaletteId,
   savePaletteId,
+  applyPalette,
 } from './palettes'
 
 describe('palettes.ts — integridade dos dados', () => {
@@ -130,5 +131,61 @@ describe('consistencia de cores', () => {
     for (const p of PALETTES) {
       expect(p.accentLight).toMatch(/^#[0-9a-fA-F]{6}$/)
     }
+  })
+})
+
+describe('applyPalette', () => {
+  let fakeRootStyle: Record<string, string> = {}
+  const setPropertyMock = vi.fn((k: string, v: string) => { fakeRootStyle[k] = v })
+  const fakeDocument = {
+    documentElement: {
+      style: {
+        setProperty: setPropertyMock,
+      },
+    },
+  }
+
+  let originalDocument: Document | undefined
+
+  beforeEach(() => {
+    originalDocument = global.document
+    ;(global as any).document = fakeDocument
+    setPropertyMock.mockClear()
+    fakeRootStyle = {}
+  })
+
+  afterEach(() => {
+    if (originalDocument === undefined) delete (global as any).document
+    else global.document = originalDocument
+  })
+
+  it.each(PALETTES)(
+    'aplica variaveis CSS da paleta %s no modo dark',
+    (palette) => {
+      applyPalette(palette, true)
+      expect(setPropertyMock).toHaveBeenCalledWith('--color-accent', palette.accentDark)
+      expect(setPropertyMock).toHaveBeenCalledWith('--color-glow', palette.glowDark)
+      expect(setPropertyMock).toHaveBeenCalledWith('--color-border', palette.borderDark)
+      expect(fakeRootStyle['--navbar-cta-bg']).toBe(palette.ctaBg)
+      expect(fakeRootStyle['--navbar-cta-color']).toBe('#ffffff')
+    }
+  )
+
+  it.each(PALETTES)(
+    'aplica variaveis CSS da paleta %s no modo light',
+    (palette) => {
+      applyPalette(palette, false)
+      expect(setPropertyMock).toHaveBeenCalledWith('--color-accent', palette.accentLight)
+      expect(setPropertyMock).toHaveBeenCalledWith('--color-glow', palette.glowLight)
+      expect(setPropertyMock).toHaveBeenCalledWith('--color-border', palette.borderLight)
+      expect(fakeRootStyle['--navbar-cta-bg']).toBe(palette.ctaBg)
+    }
+  )
+
+  it('deixa --color-accent-soft sem alterar quando a cor e hex (nao rgb)', () => {
+    applyPalette(getPaletteById('purple'), true)
+    const soft = fakeRootStyle['--color-accent-soft']
+    // modo dark: accentDark e hex '#a78bfa' -> o replace(")",...) nao casa, entao fica inalterado
+    expect(soft).toBe('#a78bfa')
   })
 })
