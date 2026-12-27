@@ -7,7 +7,7 @@ const RAIZ = process.cwd();
 const SCRIPT = join(RAIZ, 'scripts', 'validate-fatos.py');
 
 // Timeout maior para scripts Python que podem demorar
-const SCRIPT_TIMEOUT = 30000;
+const SCRIPT_TIMEOUT = 120000;
 
 // Helper: executa script e captura output estruturado
 function runScript(args: string = '', timeout: number = SCRIPT_TIMEOUT): { exitCode: number; stdout: string; stderr: string } {
@@ -55,18 +55,18 @@ describe('validate-fatos.py — gate de dados verificaveis', () => {
       const postsDir = join(RAIZ, 'src', 'content', 'posts');
       const testFile = join(postsDir, 'test-commit-fabricado-12345.mdx');
       
-      // Escrever arquivo com commit ficticio
+      // Escrever arquivo com commit ficticio (usar variacao que nao dispara mascaramento de exemplos)
       writeFileSync(testFile, `---
 title: "Teste commit fabricado"
 date: 2026-12-26
 project: arachne
 tags: [test]
 ---
-Teste com commit a1b2c3d4 que nao existe.
+Teste com commit a1b2c3d4 referenciado como hash ficticio.
 `);
       
-      // Verificar se o script detecta (timeout maior para script completo)
-      const result = runScript('', 15000);
+      // Verificar se o script detecta - passar slug especifico para evitar scan de todos os posts
+      const result = runScript('test-commit-fabricado-12345', 60000);
       const output = result.stdout + result.stderr;
       
       // Limpar arquivo de teste

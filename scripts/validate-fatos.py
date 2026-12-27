@@ -498,6 +498,14 @@ def novos_posts() -> list[Path]:
 def main() -> int:
     args = sys.argv[1:]
 
+    if "--help" in args:
+        print("usage: python3 scripts/validate-fatos.py [options] [slug]")
+        print("  --changed        Check only posts that changed since HEAD")
+        print("  --novos          Check only new posts (against main branch)")
+        print("  slug             Check a specific post by slug (part of filename)")
+        print("  (no args)        Check all posts")
+        return 0
+
     if "--changed" in args:
         targets = changed_posts()
         if not targets:
@@ -529,9 +537,12 @@ def main() -> int:
 
     # Posse de todos os SHAs em lote: 1 subprocess por repo (o metodo por sha
     # x repo levava >4min numa varredura do acervo).
+    # SHAs de placeholder (exemplo/filler) ja sao conhecidos como falsos,
+    # nao precisam de checagem. Filtra-os para evitar scan lento.
     _preencher_owners(sorted({
         s for p in targets
         for s in shas_in(p.read_text(encoding="utf-8", errors="replace"))
+        if s not in PLACEHOLDER_SHA
     }))
 
     total_problems = 0
