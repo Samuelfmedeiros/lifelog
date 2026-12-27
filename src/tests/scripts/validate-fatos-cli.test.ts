@@ -1,20 +1,27 @@
 import { describe, it, expect, beforeAll } from 'vitest';
 import { execSync } from 'node:child_process';
-import { readFileSync, statSync } from 'node:fs';
+import { readFileSync, statSync, existsSync, mkdirSync, writeFileSync, unlinkSync, rmdirSync } from 'node:fs';
 import { join } from 'node:path';
 
 const RAIZ = process.cwd();
 const SCRIPT = join(RAIZ, 'scripts', 'validate-fatos.py');
 
+// Timeout maior para scripts Python que podem demorar
+const SCRIPT_TIMEOUT = 30000;
+
 // Helper: executa script e captura output estruturado
-function runScript(args: string = ''): { exitCode: number; stdout: string; stderr: string } {
+function runScript(args: string = '', timeout: number = SCRIPT_TIMEOUT): { exitCode: number; stdout: string; stderr: string } {
   try {
     const output = execSync(`python3 ${SCRIPT} ${args}`, {
       encoding: 'utf8',
       stdio: ['pipe', 'pipe', 'pipe'],
+      timeout,
     });
     return { exitCode: 0, stdout: output, stderr: '' };
   } catch (e: any) {
+    if (e.code === 'ETIMEDOUT') {
+      return { exitCode: -1, stdout: '', stderr: `TIMEOUT: ${e.message}` };
+    }
     return {
       exitCode: e.status ?? 1,
       stdout: e.stdout ?? '',
@@ -36,14 +43,14 @@ describe('validate-fatos.py — gate de dados verificaveis', () => {
     });
 
     it('script responde a --help', () => {
-      const result = runScript('--help');
+      const result = runScript('--help', 5000);
       expect(result.stdout).toContain('usage:');
       expect(result.stdout).toContain('validate-fatos');
     });
   });
 
   describe('verificacao de commits e paths', () => {
-    it('detecta commits fabricados', () => {
+    it('detecta commits fabricados', async () => {
       // Criar arquivo teste temporario com commit ficticio
       const postsDir = join(RAIZ, 'src', 'content', 'posts');
       const testFile = join(postsDir, 'test-commit-fabricado-12345.mdx');
@@ -58,8 +65,8 @@ tags: [test]
 Teste com commit a1b2c3d4 que nao existe.
 `);
       
-      // Verificar se o script detecta
-      const result = runScript();
+      // Verificar se o script detecta (timeout maior para script completo)
+      const result = runScript('', 15000);
       const output = result.stdout + result.stderr;
       
       // Limpar arquivo de teste
@@ -70,25 +77,25 @@ Teste com commit a1b2c3d4 que nao existe.
 
     it('nao detecta falsos positivos em commits reais', () => {
       // Verificar que o script não rejeita commits válidos
-      const result = runScript('--changed');
+      const result = runScript('--changed', 15000);
       expect(result.exitCode).toBe(0);
     });
   });
 
   describe('modos de operacao', () => {
     it('--changed verifica apenas arquivos modificados', () => {
-      const result = runScript('--changed');
+      const result = runScript('--changed', 15000);
       expect(result.stdout).toMatch(/verificados|ok/i);
     });
 
     it('--novos verifica apenas posts adicionados', () => {
-      const result = runScript('--novos');
+      const result = runScript('--novos', 10000);
       // Pode dar erro se nao ha novos posts, mas nao deve crashar
       expect(typeof result.exitCode).toBe('number');
     });
 
     it('processa um slug especifico', () => {
-      const result = runScript('arachne-o-deadlock-que-travou-todo-o-crawl');
+      const result = runScript('arachne-o-deadlock-que-travou-todo-o-crawl', 15000);
       expect(result.stdout).toMatch(/verificados|ok/i);
     });
   });
@@ -101,16 +108,10 @@ Teste com commit a1b2c3d4 que nao existe.
     });
 
     it('nenhum dado fabricado no acervo atual', () => {
-      const result = runScript('--changed');
+      const result = runScript('--changed', 15000);
       const output = result.stdout + result.stderr;
       const hasNoFabricated = !(/FABRICADO|fabricado/i.test(output) && !/ok|verificados/i.test(output));
       expect(hasNoFabricated || output.includes('nada mudou')).toBe(true);
     });
   });
 });
-
-// Helper para escrever arquivos temporarios
-function writeFileSync(path: string, content: string) {
-  const fs = require('node:fs');
-  fs.writeFileSync(path, content);
-}
