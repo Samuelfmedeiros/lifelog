@@ -1,6 +1,6 @@
 ---
 title: "O deadlock do janitor que travou todo o /crawl — e por que o /health seguia verde"
-description: "POST /crawl parou de responder e as requisicoes ficaram penduradas por mais de 1600 segundos, enquanto o health check continuava devolvendo 200. O culpado foi um asyncio.Lock nao reentrante no janitor do pool de browsers do Arachne."
+description: "POST /crawl parou de responder e as requisições ficaram penduradas por mais de 1600 segundos, enquanto o health check continuava devolvendo 200. O culpado foi um asyncio.Lock não reentrante no janitor do pool de browsers do Arachne."
 date: 2026-12-24 12:00:00 -03:00
 pubDate: 2026-12-24 12:00:00 -03:00
 project: arachne
@@ -15,7 +15,7 @@ POST /crawl parou de responder. Requisicoes ficavam penduradas por mais de 1600 
 
 Foi isso que vi em uma investigao recente do Arachne. O Arachne roda um pool de navegadores (crawl4ai-override/crawler_pool.py) com um janitor que acorda a cada ciclo — uns 60 segundos apos o boot — e remove browsers ociosos. Dentro desse ciclo, o janitor segurava o LOCK do pool (um asyncio.Lock) e, ainda com o lock na mao, chamava reap_by_age(). Só que reap_by_age() tambem tenta adquirir o mesmo asyncio.Lock. asyncio.Lock nao e reentrante: quem ja o segura e pede de novo, trava para sempre. Resultado: no primeiro ciclo do janitor, o lock nunca era solto, todo get_crawler() pendurava antes de logar qualquer linha, e o /crawl morria silenciosamente.
 
-Foi o /monitor/requests que entregou o problema, nao o /health. Lá ficavam as requisicoes com status running acumulando tempo — 1600 segundos e subindo — enquanto completed continuava vazio. Como o janitor travava antes de escrever o primeiro log, nao havia rastro em arquivo de log pra seguir; so o estado das requisicoes em voo mostrava que algo havia parado. E como o /health seguia 200, qualquer alerta baseado so nele estaria calado.
+Foi o /monitor/requests que entregou o problema, não o /health. Lá ficavam as requisições com status running acumulando tempo — 1600 segundos e subindo — enquanto completed continuava vazio. Como o janitor travava antes de escrever o primeiro log, não havia rastro em arquivo de log pra seguir; só o estado das requisições em voo mostrava que algo havia parado. E como o /health seguia 200, qualquer alerta baseado só nele estaria calado.
 
 O sintoma era enganoso porque o health check nao mentia — ele simplesmente nao tocava no codigo quebrado. Um load balancer olhando so o /health teria seguido enviando tráfego para um servico que nao crawlava mais nada.
 
