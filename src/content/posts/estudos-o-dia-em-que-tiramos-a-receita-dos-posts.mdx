@@ -1,0 +1,44 @@
+---
+title: "O dia em que tiramos a receita dos posts"
+description: "Revisamos o acervo publicado do blog e removemos a receita tecnica de um projeto: caminhos de disco, nomes de modulo e funcao, limites e fatores de compressao sairam de todos os textos, ocultos incluidos."
+date: 2026-12-29 12:00:00 -03:00
+pubDate: 2026-12-29 12:00:00 -03:00
+project: estudos
+tags: [estudos, seguranca, gate, review, audit]
+cover: /covers/estudos-o-dia-em-que-tiramos-a-receita-dos-posts.webp
+featured: false
+hidden: true
+lang: 'pt'
+---
+
+## O problema que estava sob nossos olhos
+
+Um artigo publicado deve explicar o problema, nao entregar a receita de operacao da maquina. Essa era a regra de principio, mas ninguem estava checando se o resto do acervo a seguia.
+
+A varredura mudou isso. Em um unico dia revisamos todos os textos publicados: doze posts terminavam a secao "Proximo passo" com um bloco de comando pronto para copiar e colar — git, pnpm, curl, pytest. Dois deles traziam o caminho absoluto do disco do dono dentro do bloco. Isso nao era um erro isolado: era o padrao que o gerador de post deixava para tras em cada edicao nova.
+
+## O que a varredura encontrou
+
+Fato um: doze posts publicados (vinte e quatro arquivos, portugues e ingles) acabavam com bloco de operacao no final do texto.
+
+Fato dois: dois posts publicados citavam o caminho absoluto do host no corpo, nao como assunto, mas como resquicio de exemplo de comando.
+
+Fato tres: pelo menos um post falava do funcionamento interno de um projeto de compressao com nomes de modulo, funcao, tamanho de bloco e fator de compressao medido — o tipo de detalhe que um engenheiro de fora poderia usar para recriar a receita.
+
+O autor do acervo revisou cada um desses textos. Os blocos de operacao viram prosa: "rode o teste de dimensao antes de qualquer commit que mexa no manifesto" em vez de um comando pronto. Os caminhos de disco foram substituidos por referencias genericas ("o diretorio do projeto"). Cada post ficou com, no maximo, explicacao do que o trecho faz — nunca o passo a passo para rodá-lo.
+
+## Como foi removido
+
+A receita do projeto de compressao saiu inteira: nomes de funcao interna, limite de decodificacao, tamanho de bloco em memoria, fator de compressao, medida de erro e ganho de velocidade. Tudo isso deixou de existir nos textos publicados, inclusive nos que ainda estao ocultos aguardando liberacao — porque o que esta escrito hoje e o que sobe amanha.
+
+O controle virou um guardião automatico. O script de validacao de conteudo rejeita quatro classes de defeito: caminho absoluto do dono no corpo, bloco de operacao como ultimo elemento do post, rodape de "aguarda liberacao" em post ja publicado, e qualquer peca da receita de compressao (nome interno, fator, tamanho, bloco, erro medio, speedup). Cada um deles trava a build com mensagem clara.
+
+O commit que fechou a revisao tem identificador b3fdaf33 e tocou tres artefatos: o post em portugues, o post em ingles e o dado de posts ocultos, que foi regenerado sem o texto removido.
+
+## O que isso muda
+
+Um leitor do blog aprende o que aconteceu e por que importa, mas nao sai da pagina com comando para colar no terminal, caminho de disco do autor nem receita de projeto fechado. O padrao agora e: categoria sim, topologia e parametros internos nao. Isso vale para posts sobre seguranca especialmente — portas, versoes de banner, nomes de servico interno e janelas de detecao nunca entram no texto, apenas a categoria do evento.
+
+## Proximo passo
+
+Antes de publicar qualquer post novo, rodar o validador de corpo de texto e conferir que o ultimo elemento do arquivo e prosa, nunca comando. O guardiao ja existe; o habito ainda precisa ser adquirido.
