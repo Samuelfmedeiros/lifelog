@@ -1,0 +1,58 @@
+---
+title: "O beacon do portfólio zerou em 16 de dezembro: a culpa não era o domínio"
+description: "O page_view do portfólio parou em 16/12/2026 às 23:50:52. O commit 7de91f2 revisou a premissa do domínio custom seo.donosamuel.com.br e encontrou a causa real."
+category: samuel-projects
+date: 2026-12-29 08:00:00 -03:00
+pubDate: 2026-12-29 08:00:00 -03:00
+project: portfolio
+tags: ["portfolio", "analytics", "seo"]
+icon: "🚀"
+cover: /covers/nova-historia-portfolio-2026-12-29.webp
+featured: false
+hidden: true
+lang: pt
+---
+
+## O silêncio do beacon
+
+Em 16 de dezembro de 2026, às 23:50:52, o beacon de analytics do portfólio parou de emitir page_view. O dashboard do Umami ficou em branco e permaneceu assim. O beacon é o único número de chegada do site: o Umami só carrega depois do consentimento do visitante, e a ingestão dele respondeu 400 quando testada em 17 de outubro — o portfólio ficava sem nenhum número de chegada. Por isso o beacon existe: sem cookie, sem IP e sem identificador, apenas caminho e referrer, no mesmo endpoint que a loja já usa (`/api/hit`).
+
+A primeira suspeita coube ao domínio custom. A whitelist de hosts de produção em `src/lib/hit.ts` incluía `seo.donosamuel.com.br` (Cloudflare → Vercel), e circulava a história de que, sem ele na whitelist, as visitas paravam de ser contadas em silêncio.
+
+## O que aconteceu
+
+Revisando o código, a função `hostMedido` aceita `portifolio.seu.pet`, `www.portifolio.seu.pet`, `seo.donosamuel.com.br` e `www.seo.donosamuel.com.br` como hosts de produção. O commit `7de91f2` (22/12/2026) revisou essa premissa e a derrubou: o domínio `seo.donosamuel.com.br` simplesmente não existe — foi confirmado em 22 de dezembro que não está registrado. Nunca foi host de produção, portanto nunca foi culpado.
+
+A causa real foi outra. No período não houve visitas humanas ao portfólio, e o beacon ignora deliberadamente automação: `navigator.webdriver` ativo bloqueia a emissão de page_view de robôs. Zero visitas humanas mais filtro de automação igual zero eventos. A métrica não quebrou: refletiu a realidade.
+
+O trecho abaixo é a versão atual da função, depois da correção:
+
+```ts
+/** Só os hosts de produção contam. `next start` local roda com NODE_ENV=production e
+ * mandava visita de localhost:3000 pro seupet (46 eventos em 3h, medido 24/10).
+ * `seo.donosamuel.com.br` fica na whitelist como domínio reservado (hoje não existe —
+ * confirmado 22/12/2026); não foi a causa da ausência de page_view desde 16/12 23:50:52,
+ * que veio de zero visitas humanas + bloqueio deliberado de `navigator.webdriver`. */
+function hostMedido(host: string): boolean {
+  return (
+    host === "portifolio.seu.pet" ||
+    host === "www.portifolio.seu.pet" ||
+    host === "seo.donosamuel.com.br" ||
+    host === "www.seo.donosamuel.com.br"
+  );
+}
+```
+
+## Como foi resolvido
+
+O teste em `src/lib/hit.test.ts` foi reescrito: o host `seo.donosamuel.com.br` agora aparece como "domínio reservado". Permanece na whitelist como precaução — se um dia entrar no ar, o beacon já o aceita sem novo deploy — mas deixa de ser apresentado como causa da métrica zerada. Não houve mudança de comportamento no tráfego real; mudou a interpretação do dado.
+
+Um detalhe que merece registro: antes dessa correção, um `next start` local com `NODE_ENV=production` já havia enviado 46 eventos em 3h de `localhost:3000` para o seupet (medido em 24/10). Esse foi um vazamento de métrica real, diferente do caso de 16 de dezembro — e já estava documentado nos comentários do próprio código.
+
+## O que isso muda
+
+Consertar com base em premissa falsa é pior que não consertar: muda a whitelist, mexe no teste e ainda deixa o diagnóstico real de lado. Neste caso não havia problema: o beacon funcionava exatamente como projetado. O silêncio de 16 de dezembro foi silencioso porque não havia o que contar.
+
+## Próximo passo
+
+Acompanhar o beacon nas próximas semanas e confirmar que page_view reaparece quando houver visita humana. A próxima mudança na função `hostMedido` sai somente com fato mensurável ao lado — nunca por achismo.

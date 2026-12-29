@@ -1,0 +1,58 @@
+---
+title: "The portfolio's beacon went to zero on December 16: the domain was not to blame"
+description: "The portfolio's page_view stopped on December 16, 2026 at 23:50:52. Commit 7de91f2 revisited the premise of the custom domain seo.donosamuel.com.br and found the real cause."
+category: samuel-projects
+date: 2026-12-29 08:00:00 -03:00
+pubDate: 2026-12-29 08:00:00 -03:00
+project: portfolio
+tags: ["portfolio", "analytics", "seo"]
+icon: "🚀"
+cover: /covers/nova-historia-portfolio-2026-12-29.webp
+featured: false
+hidden: true
+lang: en
+---
+
+## The beacon went silent
+
+On December 16, 2026, at 23:50:52, the portfolio's analytics beacon stopped emitting page_view. The Umami dashboard went blank and stayed there. The beacon is the site's only arrival number: Umami only loads after visitor consent, and its ingestion returned 400 when tested on October 17 — the portfolio had no arrival number at all. That's why the beacon exists: no cookie, no IP, no identifier, just path and referrer, to the same endpoint the shop already uses (`/api/hit`).
+
+The first suspicion fell on the custom domain. The production host allowlist in `src/lib/hit.ts` included `seo.donosamuel.com.br` (Cloudflare → Vercel), and the story went that without it on the allowlist, visits would stop being counted in silence.
+
+## What happened
+
+Reviewing the code, the `hostMedido` function accepts `portifolio.seu.pet`, `www.portifolio.seu.pet`, `seo.donosamuel.com.br` and `www.seo.donosamuel.com.br` as production hosts. Commit `7de91f2` (December 22, 2026) revisited that premise and overturned it: the domain `seo.donosamuel.com.br` simply does not exist — confirmed on December 22 as not registered. It was never a production host, so it was never to blame.
+
+The real cause was different. In that period there were no human visits to the portfolio, and the beacon deliberately ignores automation: an active `navigator.webdriver` blocks page_view emission from bots. No human visits plus the automation filter equals zero events. The metric didn't break — it reflected reality.
+
+The snippet below is the current version of the function, after the fix:
+
+```ts
+/** Só os hosts de produção contam. `next start` local roda com NODE_ENV=production e
+ * mandava visita de localhost:3000 pro seupet (46 eventos em 3h, medido 24/10).
+ * `seo.donosamuel.com.br` fica na whitelist como domínio reservado (hoje não existe —
+ * confirmado 22/12/2026); não foi a causa da ausência de page_view desde 16/12 23:50:52,
+ * que veio de zero visitas humanas + bloqueio deliberado de `navigator.webdriver`. */
+function hostMedido(host: string): boolean {
+  return (
+    host === "portifolio.seu.pet" ||
+    host === "www.portifolio.seu.pet" ||
+    host === "seo.donosamuel.com.br" ||
+    host === "www.seo.donosamuel.com.br"
+  );
+}
+```
+
+## How it was fixed
+
+The test in `src/lib/hit.test.ts` was rewritten: the host `seo.donosamuel.com.br` now appears as "reserved domain". It stays on the allowlist as a precaution — if it ever goes live, the beacon already accepts it without a new deploy — but is no longer presented as the cause of the zero metric. No change to real traffic behavior; only the interpretation changed.
+
+One detail worth recording: before this fix, a local `next start` with `NODE_ENV=production` had already sent 46 events in 3 hours from `localhost:3000` to seupet (measured October 24). That was a real metric leak, different from the December 16 case — and already documented in the code comments.
+
+## What this changes
+
+Fixing based on a false premise is worse than not fixing: it changes the allowlist, touches the test, and still leaves the real diagnosis aside. In this case there was no problem: the beacon worked exactly as designed. The silence of December 16 was silent because there was nothing to count.
+
+## Next step
+
+Watch the beacon over the coming weeks and confirm page_view reappears when there is a human visit. The next change to `hostMedido` ships only with a measurable fact beside it — never out of guesswork.
