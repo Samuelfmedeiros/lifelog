@@ -28,16 +28,20 @@ class TestCheckAlternates:
         """Limpar diretorio temporario."""
         shutil.rmtree(self.temp_dir, ignore_errors=True)
 
-    def test_falha_quando_dist_nao_existe(self):
-        """Script deve falhar quando o diretorio dist nao existe."""
-        result = check_alternates_module.main.__wrapped__
-        # Simular chamada direta
-        import argparse
-        class Args:
-            dist = "/caminho/que/nao/existe"
-        
-        result = check_alternates_module.main()
-        assert result == 1  # exit code 1 para falha
+    def test_falha_quando_dist_nao_existe(self, monkeypatch):
+        """Script deve falhar (rc=1) quando o diretorio dist nao existe.
+
+        28/12/2026 (#5023): o teste lia `main.__wrapped__` (atributo que nao
+        existe -> AttributeError) e chamava main() sem argv, entao nunca
+        exercitava o contrato. Agora patched argv aponta para um caminho
+        inexistente e o rc=1 e verificado de verdade. Ficava mascarado porque
+        a colecao morria antes em test_regen_covers_cf.py (sys.exit no
+        top-level), defeito anterior em a782f70b.
+        """
+        monkeypatch.setattr(
+            sys, "argv", ["check-alternates.py", "--dist", "/caminho/que/nao/existe"]
+        )
+        assert check_alternates_module.main() == 1  # rc 1 quando dist nao existe
 
     def test_strip_origin_remove_url_ignorando_host(self):
         """strip_origin deve remover qualquer origem da URL."""

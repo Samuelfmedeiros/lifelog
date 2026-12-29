@@ -12,7 +12,15 @@ Prova tres contratos da migracao Worker->CF:
      fundo (250,246,215) justamente porque (250,246,235) REPROVARIA por
      branco (64%) — armadilha real medida neste teste em 09/12/2026.
 
-Uso: python3 scripts/test_regen_covers_cf.py
+Uso: python3 scripts/regen_covers_cf_check.py
+
+28/12/2026 (#5023): renomeado de test_regen_covers_cf.py. O arquivo era um
+script (roda no top-level e termina com sys.exit), mas o nome casava com
+python_files=test_*.py do pytest.ini: a colecao importava o modulo, o
+sys.exit(0) derrubava a sessao e `pytest -q` na suíte inteira morria com
+INTERNALERROR SystemExit — reproduzido na arvore base a782f70b, ou seja,
+anterior a qualquer mudanca de teste. Fora do padrao test_*, o runner nao o
+coleta mais e ele continua rodando direto, como sempre foi desenhado.
 """
 import importlib.util
 import io
