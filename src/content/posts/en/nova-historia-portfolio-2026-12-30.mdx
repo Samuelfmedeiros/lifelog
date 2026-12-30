@@ -1,0 +1,51 @@
+---
+title: "The blog covers that stopped loading"
+description: "The Portfolio now serves LifeLog covers from the same origin via the /api/covers-blog route, fixing the zero naturalWidth in production."
+category: samuel-projects
+date: 2026-12-30 12:00:00 -03:00
+pubDate: 2026-12-30 12:00:00 -03:00
+project: portfolio
+tags: ["portfolio", "nextjs", "cover", "blog", "api", "bug"]
+icon: "📦"
+cover: /covers/nova-historia-portfolio-2026-12-30.webp
+featured: false
+hidden: true
+lang: en
+---
+
+## The blog covers that stopped loading
+
+The Portfolio displays LifeLog covers in its blog section. Every article brings its artwork in the header, and the home page grid relies on those images to identify the project behind each post. Until mid-December, covers were fetched from an external origin. In production, they stopped appearing: four out of four media requests returned `naturalWidth: 0`. The cover was present in the HTML, but with zero width, a blank hole where the artwork should be.
+
+The impact was visible: articles without visual identity, the post grid with empty spaces and the feeling that the blog had not updated. The problem was not the cover file, because staging loaded the images normally. The defect existed only in production.
+
+## What happened
+
+The symptom showed up first in production. On December 13th, commit `c593658` (fix(blog): covers from same origin via /api/covers-blog) documented the cause: Cloudflare returned 1010 for cross-origin images, tied to `Cross-Origin-Resource-Policy` with `same-site`. Because the covers lived outside the Portfolio domain, the browser blocked reading them and `naturalWidth` stayed at zero.
+
+On the same day, `c63667c` (docs(design-gate)) recorded the decision to deliver covers from the same origin, with the design-gate approved locally (`arquivo_citado`, ok=True). On December 16th, `71cdef2` (merge: feat/blog-covers-same-origin) united the fix. On December 19th, `5345c16` integrated the internal route in `next.config.js` for `/api/covers-blog`.
+
+## How it was resolved
+
+The cure was to replace cross-origin delivery with same-origin delivery. Instead of pointing the image tag at the external cover URL, the Portfolio now requests the image through its own `/api/covers-blog` route, which serves the file with the correct headers and does not trigger Cloudflare's same-site policy. The decision was written into the design-gate so it is not undone by forgetfulness in a future refactor.
+
+To make the mechanism explicit, the internal route is registered in `next.config.js` as a same-origin proxy, so any developer who opens the file sees where the covers come from and why they do not use the direct URL.
+
+```js
+// Example: internal route that serves the cover from the same origin
+// (simplified form of what /api/covers-blog exposes)
+async function coversBlog(req) {
+  const { slug } = req.query
+  return fetchCapaDoBlog(slug) // fetches the artwork and returns it with same-origin headers
+}
+```
+
+## What this changes
+
+In staging, the cure was measured at `2100` for `naturalWidth`: the covers returned to rendering at real size. In production, the four requests that previously zeroed out now load in full. The blog depends on one fewer origin, and the LifeLog covers are no longer a blind spot in the article grid.
+
+The difference between staging and production confirmed that the defect was in the delivery layer, not the asset. If the cover loaded in staging but not in production, the problem was the cross-origin header, not the image file.
+
+## Next step
+
+Monitor `naturalWidth` of covers in production and extend same-origin delivery to the other blog assets, icons and patterns, so nothing depends on third-party headers.

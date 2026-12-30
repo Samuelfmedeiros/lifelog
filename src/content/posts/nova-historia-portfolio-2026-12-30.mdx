@@ -1,0 +1,51 @@
+---
+title: "As capas do blog que pararam de carregar"
+description: "O Portifólio passou a servir as capas do LifeLog de mesma origem via rota /api/covers-blog, corrigindo o naturalWidth zero em produção."
+category: samuel-projects
+date: 2026-12-30 12:00:00 -03:00
+pubDate: 2026-12-30 12:00:00 -03:00
+project: portfolio
+tags: ["portfolio", "nextjs", "cover", "blog", "api", "bug"]
+icon: "📦"
+cover: /covers/nova-historia-portfolio-2026-12-30.webp
+featured: false
+hidden: true
+lang: pt
+---
+
+## As capas do blog que pararam de carregar
+
+O Portifólio exibe as capas do LifeLog na seção de blog. Cada artigo traz sua arte no cabeçalho, e a grade da página inicial depende dessas imagens para identificar o projeto de cada post. Até meados de dezembro, as capas eram buscadas de uma origem externa. Em produção, pararam de aparecer: quatro de quatro requisições de mídia devolviam `naturalWidth: 0`. A capa estava no HTML, mas com largura zero, um buraco branco onde a arte deveria estar.
+
+O impacto era visível: artigos sem identidade visual, a grade de posts com espaços vazios e a sensação de que o blog não havia atualizado. O problema não era o arquivo da capa, porque o staging carregava as imagens normalmente. O defeito existia só em produção.
+
+## O que aconteceu
+
+O sintoma apareceu primeiro em produção. Em 13 de dezembro, o commit `c593658` (fix(blog): capas em mesma origem via /api/covers-blog) documentou a causa: o Cloudflare respondia 1010 para imagens de origem cruzada, vinculado ao `Cross-Origin-Resource-Policy` com `same-site`. Como as capas viviam fora do domínio do Portifólio, o navegador bloqueava a leitura e o `naturalWidth` ficava em zero.
+
+No mesmo dia, `c63667c` (docs(design-gate)) registrou a decisão de entregar as capas de mesma origem, com o design-gate aprovado localmente (`arquivo_citado`, ok=True). Em 16 de dezembro, `71cdef2` (merge: feat/blog-covers-same-origin) uniu a correção. Em 19 de dezembro, `5345c16` integrou a rota interna de `next.config.js` para `/api/covers-blog`.
+
+## Como foi resolvido
+
+A cura foi trocar a entrega de origem cruzada pela mesma origem. Em vez de apontar a tag de imagem para a URL externa da capa, o Portifólio agora solicita a imagem pela própria rota `/api/covers-blog`, que serve o arquivo com os cabeçalhos corretos e não dispara a política de same-site do Cloudflare. A decisão ficou gravada no design-gate para não ser desfeita por esquecimento numa refatoração futura.
+
+Para deixar o mecanismo explícito, a rota interna fica registrada em `next.config.js` como um proxy de mesma origem. Qualquer desenvolvedor que abra o arquivo vê de onde as capas vêm e por que não usam a URL direta.
+
+```js
+// Exemplo: rota interna que serve a capa de mesma origem
+// (forma simplificada do que /api/covers-blog expõe)
+async function coversBlog(req) {
+  const { slug } = req.query
+  return fetchCapaDoBlog(slug) // busca a arte e devolve com cabeçalhos da mesma origem
+}
+```
+
+## O que isso muda
+
+Em staging, a cura foi medida em `2100` de `naturalWidth`: as capas voltaram a renderizar com tamanho real. Em produção, as quatro requisições que antes zeravam passaram a carregar inteiras. O blog depende de uma origem a menos, e as capas do LifeLog deixaram de ser um ponto cego na grade de artigos. O leitor agora reconhece o projeto de cada artigo logo na primeira imagem, sem clicar para conferir.
+
+A diferença entre staging e produção foi a confirmação de que o defeito estava na camada de entrega, não no ativo. Se a capa carregava em staging e não em produção, o problema era o cabeçalho de origem cruzada, não o arquivo de imagem.
+
+## Próximo passo
+
+Monitorar o `naturalWidth` das capas em produção e estender a entrega de mesma origem para os outros assets do blog, ícones e padrões, para que nada dependa de cabeçalhos de terceira parte.
