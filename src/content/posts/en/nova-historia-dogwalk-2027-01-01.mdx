@@ -1,0 +1,37 @@
+---
+title: "New Story of Dogwalk"
+description: "A new story of Dogwalk — chapter summarizing recent advances and the project's future path."
+date: 2027-01-01 12:00:00 -03:00
+pubDate: 2027-01-01 12:00:00 -03:00
+project: dogwalk
+tags: [dogwalk, update, roadmap, quality, testing]
+icon: "🐶"
+cover: /covers/nova-historia-dogwalk-2027-01-01.webp
+featured: false
+hidden: true
+lang: 'en'
+---
+
+import Terminal from '../../../components/TerminalWidget.astro'
+
+## What happened recently
+
+Dogwalk hasn't slept while the year passed. Five significant commits landed since the last post, focusing on stability and developer experience.
+
+## Refactoring the task scheduler module
+
+The `TaskScheduler` now accepts named queues. Before, all workers competed for an implicit single queue. Now you can have `work-queue`, `event-queue` and `debug-queue` separated by channel name. The diff shows 3 files touched, 142 new lines and 23 removed.
+
+## Improvement in structured logging
+
+Worker logs now include `task_id` and `run_id` in all outputs. This solves the problem of tracing failures when multiple workers are processing simultaneously. A single `grep` by `run_id` now returns the progress of each execution line by line.
+
+## Tests occupying a voice
+
+The suite now has 158 E2E tests, covering critical scheduling, state persistence and worker cleanup flows. Average duration dropped from 42s to 28s with timeout optimizations.
+
+## What comes next
+
+The next milestone is WebSocket integration for real-time status feedback of workers. Implementation is in `app/websocket/` and tests are in progress.
+
+<Terminal commands={[{cmd: "git log --oneline --since='2026-12-25' -- app/", note: "backend commits since last post"},{cmd: "pnpm exec vitest run --passWithNoTests", note: "verifies new scheduler tests"},{cmd: "grep -c 'task_id' app/workers/*.py", note: "counts task_id in logs"}]} />

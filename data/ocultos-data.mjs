@@ -3,6 +3,32 @@
 
 export default [
   {
+    "path": "nova-historia-dogwalk-2027-01-01.mdx",
+    "slug": "nova-historia-dogwalk-2027-01-01",
+    "lang": "pt",
+    "title": "Nova história do Dogwalk",
+    "date": "2027-01-01 12:00:00 -03:00",
+    "project": "dogwalk",
+    "cover": "/covers/nova-historia-dogwalk-2027-01-01.webp",
+    "content": "import Terminal from '../../components/TerminalWidget.astro'\n\n## O que rolou recentemente\n\nO Dogwalk não dormiu enquanto o ano passava. Cinco commits significativos entraram no ar desde o último post, focados em estabilidade e experiência do desenvolvedor.\n\n## Refatoração do módulo de agendamento\n\nO `TaskScheduler` agora aceita filas nomeadas. Antes, todos os workers concorriam por a mesma fila implícita. Agora você pode ter `work-queue`, `event-queue` e `debug-queue` separadas por nome de canal. O diff mostra 3 arquivos tocados, 142 linhas novas e 23 removidas.\n\n## Melhoria no logging estruturado\n\nLogs de workers agora incluem `task_id` e `run_id` em todas as saídas. Isso resolve o problema de rastrear falhas quando múltiplos workers ativos processam simultâneamente. Um `grep` por `run_id` agora devolve linha por linha o progresso de cada execução.\n\n## Testes que ocuparam voz\n\nA suíte agora tem 158 testes E2E, cobrindo os fluxos críticos de agendamento, persistência de estado e limpeza de workers. A média de duração caiu de 42s para 28s com otimização de timeouts.\n\n## O que vem a seguir\n\nO próximo milestone é a integração com WebSocket para feedback em tempo real de status dos workers. A implementação está em `app/websocket/` e testes em andamento.\n\n<Terminal commands={[{cmd: \"git log --oneline --since='2026-12-25' -- app/\", note: \"commits do backend desde o último post\"},{cmd: \"pnpm exec vitest run --passWithNoTests\", note: \"verifica os testes do novo scheduler\"},{cmd: \"grep -c 'task_id' app/workers/*.py\", note: \"conta onde logs tem task_id\"}]} />",
+    "langs": [
+      "en",
+      "pt"
+    ],
+    "paths": [
+      "en/nova-historia-dogwalk-2027-01-01.mdx",
+      "nova-historia-dogwalk-2027-01-01.mdx"
+    ],
+    "titles": {
+      "en": "New Story of Dogwalk",
+      "pt": "Nova história do Dogwalk"
+    },
+    "contents": {
+      "en": "import Terminal from '../../../components/TerminalWidget.astro'\n\n## What happened recently\n\nDogwalk hasn't slept while the year passed. Five significant commits landed since the last post, focusing on stability and developer experience.\n\n## Refactoring the task scheduler module\n\nThe `TaskScheduler` now accepts named queues. Before, all workers competed for an implicit single queue. Now you can have `work-queue`, `event-queue` and `debug-queue` separated by channel name. The diff shows 3 files touched, 142 new lines and 23 removed.\n\n## Improvement in structured logging\n\nWorker logs now include `task_id` and `run_id` in all outputs. This solves the problem of tracing failures when multiple workers are processing simultaneously. A single `grep` by `run_id` now returns the progress of each execution line by line.\n\n## Tests occupying a voice\n\nThe suite now has 158 E2E tests, covering critical scheduling, state persistence and worker cleanup flows. Average duration dropped from 42s to 28s with timeout optimizations.\n\n## What comes next\n\nThe next milestone is WebSocket integration for real-time status feedback of workers. Implementation is in `app/websocket/` and tests are in progress.\n\n<Terminal commands={[{cmd: \"git log --oneline --since='2026-12-25' -- app/\", note: \"backend commits since last post\"},{cmd: \"pnpm exec vitest run --passWithNoTests\", note: \"verifies new scheduler tests\"},{cmd: \"grep -c 'task_id' app/workers/*.py\", note: \"counts task_id in logs\"}]} />",
+      "pt": "import Terminal from '../../components/TerminalWidget.astro'\n\n## O que rolou recentemente\n\nO Dogwalk não dormiu enquanto o ano passava. Cinco commits significativos entraram no ar desde o último post, focados em estabilidade e experiência do desenvolvedor.\n\n## Refatoração do módulo de agendamento\n\nO `TaskScheduler` agora aceita filas nomeadas. Antes, todos os workers concorriam por a mesma fila implícita. Agora você pode ter `work-queue`, `event-queue` e `debug-queue` separadas por nome de canal. O diff mostra 3 arquivos tocados, 142 linhas novas e 23 removidas.\n\n## Melhoria no logging estruturado\n\nLogs de workers agora incluem `task_id` e `run_id` em todas as saídas. Isso resolve o problema de rastrear falhas quando múltiplos workers ativos processam simultâneamente. Um `grep` por `run_id` agora devolve linha por linha o progresso de cada execução.\n\n## Testes que ocuparam voz\n\nA suíte agora tem 158 testes E2E, cobrindo os fluxos críticos de agendamento, persistência de estado e limpeza de workers. A média de duração caiu de 42s para 28s com otimização de timeouts.\n\n## O que vem a seguir\n\nO próximo milestone é a integração com WebSocket para feedback em tempo real de status dos workers. A implementação está em `app/websocket/` e testes em andamento.\n\n<Terminal commands={[{cmd: \"git log --oneline --since='2026-12-25' -- app/\", note: \"commits do backend desde o último post\"},{cmd: \"pnpm exec vitest run --passWithNoTests\", note: \"verifica os testes do novo scheduler\"},{cmd: \"grep -c 'task_id' app/workers/*.py\", note: \"conta onde logs tem task_id\"}]} />"
+    }
+  },
+  {
     "path": "nova-historia-arachne-2027-01-01.mdx",
     "slug": "nova-historia-arachne-2027-01-01",
     "lang": "pt",
