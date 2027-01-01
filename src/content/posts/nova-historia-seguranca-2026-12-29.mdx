@@ -1,0 +1,44 @@
+---
+title: "A impressão digital da capa: o md5 não é um segredo"
+description: "Bandit sinalizou B324 (md5) no gerador de capas. O commit b4c857da explicou que a função serve para escolha determinística, nunca segurança, com usedforsecurity=False."
+category: samuel-projects
+date: 2026-12-29 16:00:00 -03:00
+pubDate: 2026-12-29 16:00:00 -03:00
+project: seguranca
+tags: [seguranca, bandit, hash, static-analysis]
+icon: "🔒"
+cover: /covers/nova-historia-seguranca-2026-12-29.webp
+featured: false
+hidden: false
+lang: pt
+---
+
+## O que o scanner viu
+
+O gerador de capas produz a imagem de cada post do blog. Para manter o visual estável, ele escolhe de forma determinística o sufixo artístico e a composição de enquadramento a partir do slug do post: o mesmo slug recebe sempre o mesmo sufixo e a mesma composição, independentemente de quantas vezes o gerador rode. A escolha precisa ser reproduzível: se o slug não muda, a capa não muda de estilo entre recriações. A entrada é o texto do slug; para transformar esse texto em um índice numérico que escolhe uma opção da lista, o script usa md5.
+
+O bandit, rodando no CI com severidade alta, sinalizou B324 em dois pontos de `scripts/generate-cover.py`. A regra B324 detecta funções de hash fracas tratadas como se protegessem algo. O scanner viu `hashlib.md5` e classificou como uso criptográfico inseguro, mesmo que o achado não estivesse ligado a senha, token ou assinatura de nenhuma espécie.
+
+## O que aconteceu
+
+A investigação começou reproduzindo o achado localmente. O bandit apontou exatamente duas linhas: uma em `_pick_suffix`, que escolhe o sufixo artístico da capa, e outra em `generate_cover`, que escolhe a composição de enquadramento da imagem. Em ambos os casos, o código era `hashlib.md5(slug.encode("utf-8")).hexdigest()` seguido de um módulo que converte o resultado em índice de lista.
+
+O commit `b4c857da` (24 de novembro de 2026) corrigiu os dois pontos. Em `_pick_suffix`, o índice do sufixo passou a receber `usedforsecurity=False`. Em `generate_cover`, o mesmo aconteceu com a escolha da composição. Cada alteração trouxe um comentário: "B324: MD5 usado apenas para escolha determinística, nunca segurança."
+
+O ponto importante é este: o md5 aqui não assina nada, não protege credencial, não valida acesso e não gera chave de criptografia. É uma impressão digital de arquivo usada como chave de escolha — sempre o mesmo sufixo para o mesmo slug, de forma estável entre rodadas. Tratar isso como criptografia era um falso positivo do scanner.
+
+## Como foi resolvido
+
+A correção adicionou o parâmetro `usedforsecurity=False` ao construtor do md5 nos dois pontos. Esse parâmetro, disponível a partir do Python 3.9, diz ao bandit e a ambientes que restringem funções fracas que a chamada não serve a um propósito de segurança. Não é um `nosec` cego: usos reais de hash criptográfico continuam sendo flagrados pelo scanner. Após a mudança, `bandit -r scripts/ --severity-level high` passou com zero achados.
+
+O md5 foi escolhido originalmente porque é rápido, produz um índice bem distribuído e, para esse uso, colisão não é problema: duas capas com sufixo igual não quebram nada. O que o scanner não sabia, e o código não dizia, era que a função estava fora do escopo de segurança. O parâmetro usedforsecurity=False fecha essa lacuna de informação.
+
+O diff tocou quatro linhas em `scripts/generate-cover.py`, duas em cada função. Pequeno, mas com intenção registrada: quem ler o código daqui a seis meses entende por que o md5 está ali e por que não é um descuido.
+
+## O que isso muda na prática
+
+Separa duas classes de hash. Um md5 para índice de composição de imagem não expira senha, não falsifica assinatura e não revela credencial. Já um md5 para assinar um token ou proteger um arquivo é um problema real. Marcar explicitamente `usedforsecurity=False` documenta a intenção para quem ler o código depois, em vez de silenciar o achado sem entender. A regra que ficou: nunca suprimir um aviso de segurança sem registrar o motivo; quando a função é inofensiva, diga por quê no código.
+
+## Próximo passo
+
+Varrer `scripts/` e `api/` em busca de `md5` e `sha1` sem o parâmetro, classificando cada um como escolha determinística ou uso de segurança. Depois estender o gate bandit para o nível médio, com supressões documentadas e justificadas, para que o scanner continue pegando o que importa sem alertar sobre a impressão digital da capa.

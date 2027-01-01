@@ -1,0 +1,42 @@
+---
+title: "The cover's fingerprint: md5 is not a secret"
+description: "Bandit flagged B324 (md5) in the cover generator. Commit b4c857da clarified the function is for deterministic selection, never security, with usedforsecurity=False."
+category: samuel-projects
+date: 2026-12-29 16:00:00 -03:00
+pubDate: 2026-12-29 16:00:00 -03:00
+project: seguranca
+tags: [seguranca, bandit, hash, static-analysis]
+icon: "🔒"
+cover: /covers/nova-historia-seguranca-2026-12-29.webp
+featured: false
+hidden: false
+lang: en
+---
+
+## What the scanner saw
+
+The cover generator produces the image for each blog post. To keep the visual stable, it chooses deterministically the artistic suffix and the framing composition from the post slug: the same slug always gets the same suffix and composition, no matter how many times the generator runs. The choice must be reproducible — if the slug does not change, the cover style does not change between rebuilds. The input is the slug text; to turn that text into a numeric index that picks an option from a list, the script uses md5.
+
+Bandit, running in CI with high severity, flagged B324 in two places in `scripts/generate-cover.py`: the hash function treated as if it protected something. The finding was not abstract. Every time the generator ran, the md5 of the slug picked one of the available suffixes and one of the framing compositions. Even so, the scanner saw `hashlib.md5` and classified it as insecure cryptographic use.
+
+## What happened
+
+The investigation started by reproducing the finding locally. Bandit pointed to exactly two lines: one in `_pick_suffix`, which chooses the cover's artistic suffix, and another in `generate_cover`, which chooses the image framing composition. In both cases the code was `hashlib.md5(slug.encode("utf-8")).hexdigest()` followed by a modulo that converts the result into a list index.
+
+Commit `b4c857da` (November 24, 2026) fixed both points. In `_pick_suffix`, the suffix index now receives `usedforsecurity=False`. In `generate_cover`, the same happened with the composition choice. Each change carried a comment: "B324: MD5 used only for deterministic choice, never security."
+
+The important point: this md5 signs nothing, protects no credential, validates no access, and generates no encryption key. It is a file fingerprint used as a choice key — always the same suffix for the same slug, stable across runs. Treating it as cryptography was a scanner false positive.
+
+## How it was fixed
+
+The fix added the `usedforsecurity=False` parameter to the md5 constructor at both points. That parameter, available since Python 3.9, tells bandit and environments that restrict weak functions that the call does not serve a security purpose. It is not a blind `nosec`: real cryptographic hash use is still flagged. After the change, `bandit -r scripts/ --severity-level high` passed with zero findings.
+
+The diff touched four lines in `scripts/generate-cover.py`, two in each function. Small, but with intent recorded: anyone reading the code in six months understands why md5 is there and why it is not a mistake.
+
+## What changes in practice
+
+It separates two classes of hash. An md5 for image composition index does not expire a password, does not forge a signature, and does not reveal a credential. An md5 to sign a token or protect a file is a real problem. Marking `usedforsecurity=False` explicitly documents the intent for whoever reads the code later, instead of silencing the finding without understanding it. The rule that stuck: never suppress a security warning without recording the reason; when the function is harmless, say why in the code.
+
+## Next step
+
+Sweep `scripts/` and `api/` for `md5` and `sha1` without the parameter, classifying each as deterministic choice or security use. Then extend the bandit gate to medium level, with documented and justified suppressions, so the scanner keeps catching what matters without flagging cover fingerprints.

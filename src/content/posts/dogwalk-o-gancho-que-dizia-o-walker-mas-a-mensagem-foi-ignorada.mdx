@@ -8,7 +8,7 @@ tags: [dogwalk, websocket, notifications, debugging, real-time]
 icon: "🐶"
 cover: /covers/dogwalk-o-gancho-que-dizia-o-walker-mas-a-mensagem-foi-ignorada.webp
 featured: false
-hidden: true
+hidden: false
 lang: pt
 ---
 
@@ -20,9 +20,9 @@ O Dogwalk tem um sistema de notificacoes em tempo real baseado em WebSockets. Qu
 
 A aparancia de funcionamento era convincente: os logs mostravam `200 OK` do webhook, o cliente recebia o evento, mas o estado visual nao atualizava. O usuario recarregava a pagina ou reabria o app e o passeio aparecia como se nada tivesse mudado.
 
-## O que a investigacao revelou
+## O que a investigação revelou
 
-A investigacao comecou com um `grep` no backend:
+A investigação comecou com um `grep` no backend:
 
 ```bash
 grep -r "complete" /home/samuel/projetos/Dogwalk/src/ --include="*.jsx" --include="*.py"
@@ -33,9 +33,9 @@ O webhook enviava `completed_at: "2026-12-25T10:15:30Z"` em ISO 8601. O frontend
 
 O painel fazia `currentStatus.completed_at === incomingStatus.completed_at`. String vs numero, timezone vs UTC - a comparacao falhava silenciosamente.
 
-## A correcao
+## A correção
 
-A correcao estava na padronizacao do payload. O backend passou a enviar timestamps normalizados como numeros de epoch:
+A correção estava na padronização do payload. O backend passou a enviar timestamps normalizados como numeros de epoch:
 
 ```typescript
 // api/v1/walk/complete.ts
@@ -66,7 +66,7 @@ Depois: status atualiza em tempo real, sem necessidade de recarga.
 
 ## Aprendizados
 
-1. **Encoder de dados e versao de timestamp são superficiais demais para confiar.** O webhook funcionava "bem o suficiente" para passar nos testes de integacao. O bug só aparecia na vida real, quando o cliente comparava estados diferentes.
+1. **Encoder de dados e versão de timestamp são superficiais demais para confiar.** O webhook funcionava "bem o suficiente" para passar nos testes de integacao. O bug só aparecia na vida real, quando o cliente comparava estados diferentes.
 
 2. **Comparacao de estado precisa ser robusta a formatos diferentes.** Strings vs numeros, ISO vs epoch, timezone vs UTC - apenas normalizar ou usar comparacao tolerante.
 
@@ -82,7 +82,7 @@ Comandos verificados:
 
 ```
 git log --oneline --all --grep="normalize" -- src/
-# Resultado: Sem resultados — padronizacao ainda nao foi feita em outros endpoints
+# Resultado: Sem resultados — padronização ainda nao foi feita em outros endpoints
 
 curl -s https://dogwalk-api.seu.pet/walks/123
 # Resultado: {"status":"pending","completed_at":"2026-12-25T10:15:30Z"}

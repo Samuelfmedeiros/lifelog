@@ -1,0 +1,63 @@
+---
+title: "The gate that stopped the fake cover on LifeLog"
+description: "How the cover watchdog discovered an AI image could be large, return HTTP 200, and still be a blank white square - and the pixel gate that now blocks it before saving."
+category: samuel-projects
+date: 2026-12-30 16:00:00 -03:00
+pubDate: 2026-12-30 16:00:00 -03:00
+project: lifelog
+tags: ["lifelog", "blog", "automation", "cloudflare", "covers", "astro"]
+icon: "📖"
+cover: /covers/nova-historia-lifelog-2026-12-30.webp
+featured: false
+lang: 'en'
+hidden: true
+---
+
+import Terminal from '../../../components/TerminalWidget.astro'
+
+## The cover that was a blank white square
+
+The LifeLog cover watchdog runs twice a day and checks the most recent posts. It works silently: if a cover is too small, it regenerates it. If it looks fine, nothing happens. That went on for months, until it found something unexpected.
+
+The symptom was invisible in the logs. The file existed, the server answered HTTP 200, the size was in the hundreds of kilobytes - everything looked right. But the browser showed a blank white square where the image should be.
+
+That is when I looked at the bytes up close.
+
+```bash
+$ head -c 16 capa.webp | xxd
+00000000: ffd8 ffe0 0010 4a46 4946 0001 0100 0048  ......JFIF.....H
+```
+
+The `ffd8` and `JFIF` said it all: that `.webp` file was actually a **JPEG**. Cloudflare Workers AI, with the FLUX.1 Schnell model, returned an image in whatever format the provider chose, and the script saved it with a `.webp` extension because the blog expects WebP for performance. The browser received a `capa.webp` with JPEG bytes, tried to decode it as WebP, failed, and showed nothing - with no error in the console.
+
+A real WebP starts like this:
+
+```bash
+$ head -c 16 capa-real.webp | xxd
+00000000: 5249 4646 1e0b 0100 5745 4250            RIFF....WEBP
+```
+
+The watchdog knew the file was large, but not that the format was wrong. It needed a lie detector.
+
+## The pixel gate
+
+I created `scripts/cover_gate.py`: a deterministic gate that measures the cover before accepting it. It checks four things:
+
+1. **Dimensions**: exactly 2100x900 (21:9 aspect ratio).
+2. **Brightness**: brightness `` >= 80% `` (dark covers are rejected).
+3. **White**: `` <= 1% `` of near-white pixels (an empty background that washes out the art).
+4. **Edges**: `` >= 120 `` brightness on the borders (no dark artefacts on the sides).
+
+It returns `medir`, `passa`, `score` and `motivo_reprovacao`. If no variant passes, it prints `REPROVADA <slug>` and returns `False`. No bad cover is written, none enters the commit.
+
+## The Worker retries until it passes
+
+Before, `regen-covers-ai.py` took the first image the Worker returned and saved it directly. Now it tries up to `LIFELOG_COVER_TRIES` times (default 3), because the Worker FLUX is non-deterministic: the same prompt can produce a bright or a dark cover depending on the roll of the dice. Each variant goes through the gate. Only the first one that passes gets saved.
+
+The art comes from Cloudflare Workers AI, route `@cf/black-forest-labs/flux-1-schnell`, free tier. The Worker returns a 1024x1024 square; the script composes 21:9 by centering the art, using the same image enlarged and blurred as background, with feathered edges. The prompt comes from `scripts/cover_brief.py`, a single source with eight semantic motifs - the project color anchors the prompt and the slug varies the phrase by hash, so each cover is unique without being too random.
+
+## What changes now
+
+Before: generate, save, hope for the best. After: generate, measure, only save if it passes. The watchdog still runs twice a day, but now it trusts what it downloads - because the filter already ran before the file existed on disk.
+
+The next step is to extend the same gate to the existing archive: walk through already published covers, re-apply the measurement, and regenerate the ones that slipped through the bad-format hole. The watchdog that discovered the problem will be the same one to fix it.

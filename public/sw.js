@@ -1,5 +1,5 @@
-const CACHE = 'lifelog-v2'
-const STATIC_CACHE = 'lifelog-static-v2'
+const CACHE = 'lifelog-v3'
+const STATIC_CACHE = 'lifelog-static-v3'
 
 // Assets pré-cacheados na instalação — tudo que é estático e muda pouco
 const PRECACHE = [
@@ -9,16 +9,13 @@ const PRECACHE = [
   '/favicon.svg',
 ]
 
-// Cache-First: arquivos estáticos (nunca mudam sem novo deploy)
-// Network-First: páginas HTML (posts podem ser lidos offline depois)
+// Cache-First: arquivos estáticos com hash
+// Network-First: páginas HTML e capas (capa pode trocar na mesma URL)
 self.addEventListener('install', event => {
   self.skipWaiting()
   event.waitUntil(
     caches.open(STATIC_CACHE).then(cache => {
-      // Assets estáticos principais — o build do Astro gera com hash
-      // mas não temos como listar todos aqui; cacheamos na navegação
       return cache.addAll(PRECACHE).catch(() => {
-        // Falha em um asset não impede o resto
         console.warn('[SW] Precache partial failure')
       })
     })
@@ -26,7 +23,6 @@ self.addEventListener('install', event => {
 })
 
 self.addEventListener('activate', event => {
-  // Limpa caches antigos
   event.waitUntil(
     caches.keys().then(keys => {
       return Promise.all(
@@ -35,29 +31,25 @@ self.addEventListener('activate', event => {
       )
     })
   )
-  // Controla todas as abas abertas imediatamente
   self.clients.claim()
 })
 
 self.addEventListener('fetch', event => {
   const { request } = event
   const url = new URL(request.url)
-
-  // Só intercepta requests do próprio origin
   if (url.origin !== self.location.origin) return
 
   const isPage = request.mode === 'navigate'
-  const isAsset = !isPage && (
+  const isCover = url.pathname.startsWith('/covers/')
+  const isAsset = !isPage && !isCover && (
     url.pathname.match(/\.(css|js|mjs|woff2?|ttf|svg|png|webp|jpg|ico)$/) ||
     url.pathname.startsWith('/icons/') ||
-    url.pathname.startsWith('/covers/') ||
     url.pathname.startsWith('/patterns/') ||
     url.pathname === '/manifest.json' ||
     url.pathname === '/favicon.svg'
   )
 
   if (isAsset) {
-    // Cache-First: assets estáticos
     event.respondWith(
       caches.match(request).then(cached => {
         if (cached) return cached
@@ -70,8 +62,7 @@ self.addEventListener('fetch', event => {
         })
       })
     )
-  } else if (isPage) {
-    // Network-First: páginas HTML (se falhar, tenta cache)
+  } else if (isPage || isCover) {
     event.respondWith(
       fetch(request).then(response => {
         if (response.ok) {
@@ -80,13 +71,11 @@ self.addEventListener('fetch', event => {
         }
         return response
       }).catch(() => {
-        // Offline: tenta cache, senão mostra fallback
         return caches.match(request).then(cached => {
           if (cached) return cached
-          return caches.match('/')  // fallback pra home
+          return caches.match('/')
         })
       })
     )
   }
-  // XML/Sitemap/etc: pass-through (não cacheia)
 })
