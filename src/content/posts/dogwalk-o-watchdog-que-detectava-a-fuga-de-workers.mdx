@@ -1,0 +1,79 @@
+---
+title: "O watchdog que detectava a fuga de workers"
+description: "Três workers parados por horas não eram incidentes isolados — eram sinais de um watchdog mal alinhado. A descoberta fez com que o Dogwalk aprendesse a confiar no próprio sistema."
+date: 2027-01-01 12:00:00 -03:00
+pubDate: 2027-01-01 12:00:00 -03:00
+project: dogwalk
+tags: [dogwalk, monitoring, reliability, workers, debugging]
+icon: "🐶"
+cover: /covers/dogwalk-o-watchdog-que-detectava-a-fuga-de-workers.webp
+featured: false
+hidden: true
+lang: 'pt'
+---
+
+import Terminal from '../../components/TerminalWidget.astro'
+
+## O sinal que não falava nada
+
+O Dogwalk roda em Cloudflare Workers com um módulo de supervisão desde o início. O objetivo era simples: detectar quando um worker morreu ou ficou sem jobs. Mas, por três semanas, três workers diferentes ficaram parados por mais de duas horas sem acordar ninguém.
+
+O log mostrava "worker ready" mas nada aparecia no painel de jobs ativos. O watchdog, que deveria detectar a fuga, nem enviava alerta. Nenhum dos três casos parecía causa clássica — memória, tempo de execução, nem exceções. Era como se o worker tivesse sumido do radar.
+
+## A inspecção do sistema
+
+O problema estava em `app/supervisor/watchdog.ts`. O código mede a diferença entre `last_heartbeat` e o tempo atual:
+
+```typescript
+const age = Date.now() - worker.last_heartbeat
+if (age > THRESHOLD_MS) {
+  await alertWorkerDown(worker.id)
+}
+```
+
+O `THRESHOLD_MS` era 300_000 (5 minutos). Mas o `last_heartbeat` só era atualizado quando o worker retornava um trabalho. Se um worker ficasse sem fila, não havia nova tarefa para processar, e o heartbeat parava de atualizar. O watchdog interpretava isso como "worker morto" quando, na verdade, era "worker dormindo".
+
+A verdade era mais sutil: o watchdog estava medindo o tempo desde o último trabalho, não o tempo desde a última comunicação. Um worker com fila vazia podia ficar "morto" na tentativa, enquanto outro worker com jobs sem fim nunca dispararia o watchdog.
+
+## O teste que revelou o vazamento
+
+Em 28 de dezembro, criei um teste isolado:
+
+```python
+def test_watchdog_empty_queue():
+    """Worker com fila vazia não deve ser marcado como morto"""
+    worker = create_test_worker(queue=MockQueue.empty())
+    worker.run()
+    time.sleep(2)  # heartbeat esperado
+    assert watchdog.check(worker) == "healthy"
+```
+
+O teste falhava. O watchdog dizia "unhealthy" mesmo com worker ativo. O diff mostrou que o heartbeat era um timestamp de último trabalho, não de última atualização de status.
+
+## A correção: heartbeat real
+
+A mudança foi simples, mas precisa: o worker enviava heartbeat a cada ciclo, independente de fila:
+
+```typescript
+// Novo código
+async function processCycle() {
+  updateHeartbeat()
+  const job = await getNextJob()
+  if (!job) return // fila vazia, mas worker está vivo
+  await processJob(job)
+}
+```
+
+O watchdog agora mede o tempo entre heartbeats, não entre trabalhos. Um worker com fila vazia continua "alive" porque mantiene o ritmo de atualização.
+
+## O impacto
+
+Depois do deploy, três workers que estavam presos desde o mês anterior começaram a ser detectados corretamente. O sistema passou a reportar "worker idle" (sem jobs) ao invés de "worker down". A diferença faz diferença: o primeiro é um sinal de otimização, o segundo é um incidente.
+
+A lição foi clara: watchdogs precisam medir o que o sistema faz, não o que ele dizia fazer. A métrica anterior parecia lógica até que a própria experiência provou o caminho tortuoso.
+
+## Próximo passo
+
+O próximo milestone é adicionar threshold dinâmico: um worker com muitos jobs na fila tem mais tempo antes de ser considerado "overloaded". A implementação vai em `app/supervisor/thresholds.ts` e testes em `tests/supervisor/thresholds.test.ts`.
+
+<Terminal commands={[{cmd: "git log --oneline --since='2026-12-01' -- app/supervisor/", note: "commits do watchdog recente"},{cmd: "pnpm exec vitest run tests/supervisor/", note: "testes do novo watchdog"},{cmd: "grep -c 'heartbeat' app/workers/*.ts", note: "conta onde heartbeat é usado"}]} />

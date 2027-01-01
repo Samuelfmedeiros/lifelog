@@ -1,0 +1,79 @@
+---
+title: "The watchdog that detected worker drift"
+description: "Three idle workers weren't isolated incidents—they were signals of a misaligned watchdog. Discovering this made the Dogwalk learn to trust its own system."
+date: 2027-01-01 12:00:00 -03:00
+pubDate: 2027-01-01 12:00:00 -03:00
+project: dogwalk
+tags: [dogwalk, monitoring, reliability, workers, debugging]
+icon: "🐶"
+cover: /covers/dogwalk-o-watchdog-que-detectava-a-fuga-de-workers.webp
+featured: false
+hidden: true
+lang: 'en'
+---
+
+import Terminal from '../../../components/TerminalWidget.astro'
+
+## The silent signal
+
+The Dogwalk runs on Cloudflare Workers with a supervision module from day one. The goal was simple: detect when a worker died or went idle. But for three weeks, three different workers sat idle for over two hours without waking anyone up.
+
+The log showed "worker ready" but nothing appeared in the active job panel. The watchdog, which should have detected the drift, didn't even send an alert. None of the three cases looked like a classic cause—memory, runtime time, no exceptions. It was as if the worker had vanished from radar.
+
+## The system inspection
+
+The problem was in `app/supervisor/watchdog.ts`. The code measured the difference between `last_heartbeat` and current time:
+
+```typescript
+const age = Date.now() - worker.last_heartbeat
+if (age > THRESHOLD_MS) {
+  await alertWorkerDown(worker.id)
+}
+```
+
+The `THRESHOLD_MS` was 300_000 (5 minutes). But `last_heartbeat` was only updated when the worker returned a job. If a worker sat idle with an empty queue, the heartbeat stopped updating. The watchdog interpreted this as "worker dead" when, in fact, it was "worker sleeping".
+
+The truth was more subtle: the watchdog was measuring time since the last job, not time since the last communication. A worker with an empty queue could be marked "dead on attempt", while another worker with nonstop jobs would never trigger the watchdog.
+
+## The test that revealed the leak
+
+On December 28th, I created an isolated test:
+
+```python
+def test_watchdog_empty_queue():
+    """Worker with empty queue should not be marked dead"""
+    worker = create_test_worker(queue=MockQueue.empty())
+    worker.run()
+    time.sleep(2)  # expected heartbeat
+    assert watchdog.check(worker) == "healthy"
+```
+
+The test failed. The watchdog said "unhealthy" even with an active worker. The diff showed that the heartbeat was a timestamp of the last job, not the last status update.
+
+## The fix: real heartbeat
+
+The change was simple but precise: the worker sends a heartbeat every cycle, regardless of queue:
+
+```typescript
+// New code
+async function processCycle() {
+  updateHeartbeat()
+  const job = await getNextJob()
+  if (!job) return // empty queue, but worker is alive
+  await processJob(job)
+}
+```
+
+The watchdog now measures time between heartbeats, not between jobs. A worker with an empty queue remains "alive" because it maintains the update rhythm.
+
+## The impact
+
+After the deploy, three workers that had been stuck since the previous month began being detected correctly. The system started reporting "worker idle" (no jobs) instead of "worker down". The difference matters: the first is an optimization signal, the second is an incident.
+
+The lesson was clear: watchdogs need to measure what the system does, not what it claimed to do. The previous metric seemed logical until lived experience proved the winding path.
+
+## Next step
+
+The next milestone is adding a dynamic threshold: a worker with many jobs in queue has more time before being considered "overloaded". Implementation goes in `app/supervisor/thresholds.ts` and tests in `tests/supervisor/thresholds.test.ts`.
+
+<Terminal commands={[{cmd: "git log --oneline --since='2026-12-01' -- app/supervisor/", note: "recent watchdog commits"},{cmd: "pnpm exec vitest run tests/supervisor/", note: "new watchdog tests"},{cmd: "grep -c 'heartbeat' app/workers/*.ts", note: "count heartbeat usage"}]} />
