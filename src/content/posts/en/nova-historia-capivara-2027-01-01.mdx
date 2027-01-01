@@ -1,0 +1,70 @@
+---
+title: "A New Chapter of Capivara"
+description: "Recent events in Capivara: from engagement events to lint fixes"
+category: samuel-projects
+date: 2027-01-01 10:00:00 -03:00
+pubDate: 2027-01-01 16:00:00 -03:00
+project: capivara
+tags: ["analytics", "testing", "quality", "preflight", "engagment"]
+icon: "🐷"
+cover: /covers/nova-historia-capivara-2027-01-01.webp
+featured: false
+hidden: true
+lang: en
+---
+
+## A month of events in Capivara
+
+Capivara had an intense week in November 2026. With every commit, the CI validated the changes, but one small detail slipped through: commits that changed lint analysis were accepted with `ruff --check` exiting 0 without performing the actual check.
+
+## The lint hook problem
+
+The `pre-commit` hook configured in `.lefthook/ruff-backend.sh` looked for `ruff` in the system PATH. Since no host had the package installed globally, the hook always returned 0, letting errors like `W292` (missing final newline) and `I001` (unsorted imports) pass through unscathed. The fix was to point the hook to the binary inside `backend/.venv/bin/ruff`.
+
+```bash
+# Verification done at the time
+command -v ruff  # → (empty)
+~/.hermes/projects/Capivara/backend/.venv/bin/ruff --check  # → found
+```
+
+## Engagement events
+
+On November 26th, commit `10df5b7` added engagement event collection to Capivara:
+
+- New file: `frontend/public/engagement.js` (133 lines)
+- Integration with `DashboardHero.tsx` and `Dashboard.tsx`
+- 5 files modified in total
+
+Measured: `wc -l frontend/public/engagement.js` → 133 lines of event tracking.
+
+## Preflight tests
+
+Another milestone was the preflights role contract:
+
+- 4 new tests in `backend/tests/test_loop_env_preflight.py`
+- Validation of `openai`, `pydantic`, `playwright`, `pytest`
+- Complete preflight on host: `rc=0`, `PREFLIGHT_OK=1`
+
+Backend suite: 273 tests passing.
+
+```bash
+# Real command used in verification
+cd /home/samuel/projetos/projetos/Capivara
+node --eval "console.log(require('fs').statSync('frontend/public/engagement.js').size)"
+```
+
+## What comes next
+
+The next step is to expand engagement events into the Capivara analytics module, focusing on real usage metrics of the monitoring tool. Integration with Grafana was already on the roadmap.
+
+---
+
+TerminalWidget: verify events and lint:
+
+```bash
+# Verify the size of the engagement file
+node --eval "console.log(require('fs').statSync('frontend/public/engagement.js').size)"
+
+# Run ruff with the correct venv
+~/.hermes/projects/Capivara/backend/.venv/bin/ruff check backend/
+```
