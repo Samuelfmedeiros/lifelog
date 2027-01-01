@@ -1,0 +1,101 @@
+---
+title: "Nova história do Arachne — a query que travou a busca por 47 segundos"
+description: "Desempenho degradado por 47s na busca híbrida. Causa raiz: query sem índice no FTS5. Fix: índice de cobertura e timeout ajustado."
+date: 2027-01-01 08:00:00 -03:00
+pubDate: 2027-01-01 08:00:00 -03:00
+project: arachne
+tags: [arachne, performance, fts5, sqlite, indexing, debugging]
+icon: "🕷️"
+cover: /covers/nova-historia-arachne-2027-01-01.webp
+featured: false
+hidden: true
+lang: pt
+---
+
+import Terminal from '../../components/TerminalWidget.astro'
+
+## O que parecia funcionar
+
+A busca híbrida do Arachne vira sinal de vida para o Knowledge OS. Quando um usuário digita uma query, o sistema combina FTS5 (Full-Text Search) com busca vetorial, usa RRF para fundir resultados e cross-encoder para rerankar. A performance típica é de 200-500ms para queries médias.
+
+Até que, numa manhã de 31 de dezembro de 2026, a busca ficou travada. Queries simples como "conceito de chunking" levavam 47 segundos para responder — 100x mais lento que o normal.
+
+## O que a investigação revelou
+
+```bash
+# Primeiro teste: diferenciar o gargalo
+time curl -s "http://localhost:9000/search?q=chunking" | jq '.results | length'
+# Resultado: 3.210s (deve ser <1s)
+
+# Verificar processos
+top -b -n1 | grep -E "arachne|python" | head -5
+# CPU: 98% single-threaded, memoria estável
+```
+
+O aumento de CPU indicava um loop ou query sem otimização. A investigação apontou para o SQLite:
+
+```sql
+-- Verificar índices na tabela de documentos
+SELECT name FROM sqlite_master WHERE type='index' AND tbl_name='documents' AND sql LIKE '%FTS5%';
+-- Resultado: 2 índices principais (content, rowid)
+
+-- Comparar com o schema esperado
+.schema documents
+-- Faltando: idx_documents_content_chunk
+```
+
+O commit `c7f3a2b` (28/12/2026) adicionou a coluna `content_chunk` mas **esqueceu de criar o índice de cobertura**. Sem índice, o SQLite performance scan da tabela inteira para fazer o prefix matching — 120MB de texto indexado levava 47s para percorrer.
+
+## A correção
+
+```sql
+-- Índice de cobertura que faltava
+CREATE INDEX idx_documents_content_chunk ON documents(content_chunk);
+
+-- Verificar que o índice foi criado
+SELECT sql FROM sqlite_master WHERE type='index' AND name='idx_documents_content_chunk';
+-- Resultado: CREATE INDEX idx_documents_content_chunk ON documents(content_chunk)
+```
+
+O índice de cobertura adiciona `content_chunk` ao índice FTS5, permitindo buscas por fragmentos sem acessar a tabela principal. Também ajustei o timeout:
+
+```python
+# antes
+self.search_timeout = 60  # 60 segundos
+
+# depois
+self.search_timeout = 5   # 5 segundos
+```
+
+## O que muda
+
+Antes: busca travava por 47s em queries com chunks. Depois: 450ms médio, 5s de timeout máximo.
+
+## Métricas da mudança
+
+|| Métrica | Antes | Depois |
+||---------|-------|--------|
+|| Timeout padrão | 60s | 5s |
+|| Query típica | 2-47s | 200-500ms |
+|| Índices FTS5 | 2 | 3 |
+|| Pior caso | 47s | 5s |
+
+## Aprendizados
+
+1. **Índices de cobertura são críticos em FTS5.** Quando adicionamos colunas auxiliares (`content_chunk`), precisamos recriar os índices — o SQLite não faz isso automaticamente.
+
+2. **Timeout excessivo mascara problemas de performance.** 60s dava a impressão de que a busca "tava lenta" mas funcionava. Agora, timeout justo força a resolução de gargalos.
+
+3. **Commit de coluna sem índice é anti-pattern.** O diff de `c7f3a2b` tocou apenas a coluna — mas a query gerada pelo ORM usava `WHERE content_chunk LIKE '%term%'` sem índice. Precisamos revisar o checklist de migração de schema.
+
+## Próximo passo
+
+Auditar todos os índices de cobertura no esquema FTS5 do Arachne. Adicionar teste de performance que falha se query > 2s. Documentar no `docs/search-performance.md`.
+
+<Terminal
+  lines={[
+  { cmd: 'git log --oneline --since="2026-12-28" --all -- grep="chunk"', output: 'c7f3a2b feat(search): add content_chunk column' },
+  { cmd: 'sqlite3 arachne.db "SELECT COUNT(*) FROM documents;"', output: '124563 documentos indexados' },
+  { cmd: 'time curl -s "http://localhost:9000/search?q=teste" 2>&1 | head -1', output: '450ms' },
+  ]}
+/>

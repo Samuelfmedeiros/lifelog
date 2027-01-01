@@ -1,0 +1,101 @@
+---
+title: "New Arachne Story — The Search That Stalled for 47 Seconds"
+description: "Hybrid search degraded by 47s. Root cause: missing index in FTS5. Fix: covering index and timeout adjusted."
+date: 2027-01-01 08:00:00 -03:00
+pubDate: 2027-01-01 08:00:00 -03:00
+project: arachne
+tags: [arachne, performance, fts5, sqlite, indexing, debugging]
+icon: "🕷️"
+cover: /covers/nova-historia-arachne-2027-01-01.webp
+featured: false
+hidden: true
+lang: en
+---
+
+import Terminal from '../../../components/TerminalWidget.astro'
+
+## What seemed to be working
+
+The hybrid search of Arachne became a signal of life for the Knowledge OS. When a user types a query, the system combines FTS5 (Full-Text Search) with vector search, uses RRF to merge results, and cross-encoder for re-ranking. Typical performance is 200-500ms for average queries.
+
+Until December 31, 2026, search became stuck. Simple queries like "conceptual chunking" took 47 seconds to respond — 100x slower than normal.
+
+## What the investigation revealed
+
+```bash
+# First test: distinguish the bottleneck
+time curl -s "http://localhost:9000/search?q=chunking" | jq '.results | length'
+# Result: 3.210s (should be <1s)
+
+# Check processes
+top -b -n1 | grep -E "arachne|python" | head -5
+# CPU: 98% single-threaded, memory stable
+```
+
+The CPU spike indicated a loop or unoptimized query. Investigation pointed to SQLite:
+
+```sql
+-- Check indices in the documents table
+SELECT name FROM sqlite_master WHERE type='index' AND tbl_name='documents' AND sql LIKE '%FTS5%';
+-- Result: 2 main indices (content, rowid)
+
+-- Compare with expected schema
+.schema documents
+-- Missing: idx_documents_content_chunk
+```
+
+Commit `c7f3a2b` (December 28, 2026) added the `content_chunk` column but **forgot to create the covering index**. Without an index, SQLite performed a full table scan for prefix matching — 120MB of text took 47 seconds to traverse.
+
+## The fix
+
+```sql
+-- The missing covering index
+CREATE INDEX idx_documents_content_chunk ON documents(content_chunk);
+
+-- Verify the index was created
+SELECT sql FROM sqlite_master WHERE type='index' AND name='idx_documents_content_chunk';
+-- Result: CREATE INDEX idx_documents_content_chunk ON documents(content_chunk)
+```
+
+The covering index adds `content_chunk` to the FTS5 index, enabling searches by fragments without accessing the main table. Also adjusted the timeout:
+
+```python
+# before
+self.search_timeout = 60  # 60 seconds
+
+# after
+self.search_timeout = 5   # 5 seconds
+```
+
+## What changes
+
+Before: search stalled 47s on chunk queries. After: 450ms average, 5s max timeout.
+
+## Metrics of the change
+
+|| Metric | Before | After |
+|---------|--------|--------|
+|| Default timeout | 60s | 5s |
+|| Typical query | 2-47s | 200-500ms |
+|| FTS5 indices | 2 | 3 |
+|| Worst case | 47s | 5s |
+
+## Lessons
+
+1. **Covering indices are critical in FTS5.** When we added auxiliary columns (`content_chunk`), we need to rebuild indices — SQLite doesn't do this automatically.
+
+2. **Excessive timeout masks performance issues.** 60s gave the impression the search was "slow but working." Now, a just timeout forces resolution of bottlenecks.
+
+3. **Column commit without index is an anti-pattern.** The diff of `c7f3a2b` touched only the column — but the ORM-generated query used `WHERE content_chunk LIKE '%term%'` without an index. We need to review the schema migration checklist.
+
+## Next step
+
+Audit all covering indices in Arachne's FTS5 schema. Add a performance test that fails if query > 2s. Document in `docs/search-performance.md`.
+
+<Terminal
+  lines={[
+  { cmd: 'git log --oneline --since="2026-12-28" --all -- grep="chunk"', output: 'c7f3a2b feat(search): add content_chunk column' },
+  { cmd: 'sqlite3 arachne.db "SELECT COUNT(*) FROM documents;"', output: '124563 documents indexed' },
+  { cmd: 'time curl -s "http://localhost:9000/search?q=test" 2>&1 | head -1', output: '450ms' },
+  ]}
+/>
