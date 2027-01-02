@@ -1,0 +1,46 @@
+---
+title: "A capa que mudou de conteúdo mas não de URL"
+description: "Deploy trocou a arte de /covers/ no mesmo caminho e leitores seguiram vendo a imagem velha: cache imutável do edge e a regra que nasceu do fato."
+category: samuel-projects
+date: 2027-01-02 12:00:00 -03:00
+pubDate: 2027-01-02 12:00:00 -03:00
+project: descobertas
+tags: [descobertas, cache, deploy, covers]
+icon: "🔍"
+cover: /covers/nova-historia-descobertas-2027-01-02.webp
+featured: false
+hidden: true
+lang: 'pt'
+---
+
+## A imagem que ninguém viu mudar
+
+Na semana passada subi um deploy que trocava a capa de um post no repositório. O arquivo de imagem no disco era outro, o commit estava no ar, mas quem já havia visitado a página continuava vendo a arte antiga. Atualizar o navegador não adiantava: abri o mesmo post em duas janelas, uma logada e outra em modo anônimo, e a arte divergia. A capa tinha mudado de conteúdo, não de endereço — e esse era exatamente o problema.
+
+## O que o commit revelou
+
+O commit `cae3aff6`, de 27 de dezembro, renomeou os caches do service worker de `lifelog-v2` para `lifelog-v3` e tirou a pasta `/covers/` do grupo de arquivos estáticos em cache-first. A capa deixou de ser um ativo que nunca muda: como pode ser trocada na mesma URL, passou para network-first, igual às páginas HTML. O diff tocou `public/sw.js` — 29 linhas, nove inserções e vinte remoções, incluindo a retirada de `clients.claim()` e da limpeza de caches antigos na ativação.
+
+## O edge não revalida
+
+Só que o service worker não era o único guarda-chuva. O Vercel serve os arquivos de `public/covers/*.webp` com `Cache-Control: public, max-age=31536000, immutable`. Imutável significa que o navegador e a borda nunca revalidam: uma vez baixada aquela URL, ela vive em cache por um ano. Trocar o conteúdo dentro do mesmo nome de arquivo é escrever por cima de algo que ninguém vai buscar de novo. O `git log --oneline -- public/covers/<arquivo>.webp` provou a reescrita: o mesmo path, dois commits, bytes diferentes.
+
+## O momento da descoberta
+
+Descobri o fato comparando a capa do post na home com a arte que o próprio arquivo entregava diretamente. Duas URLs, um só nome de arquivo, dois conteúdos. O histórico do git mostrou que o path da capa fora reescrito duas vezes: um commit do deploy anterior e outro do deploy que eu acabara de fazer, ambos sobre o mesmo `.webp`. A máquina não mentiu: o conteúdo era novo, o endereço era velho, e o cliente fiel ao endereço velho nunca recebeu o aviso de mudança.
+
+## Como foi resolvido
+
+Não se sobrescreve uma capa imutável. A correção foi renomear o arquivo — `capa-v2.webp` no lugar de `capa.webp` — e atualizar o campo `cover:` nos dois frontmatters, PT e EN. URL nova obriga o cliente a buscar a imagem nova; o edge não tem motivo para recusar. Nada foi gravado por cima de nada: o arquivo antigo continua no repositório, referenciado só por versões antigas do post.
+
+## O gate antes de gravar
+
+Cada capa nova passa antes pelo gate de pixels, `scripts/cover_gate.py`: 2100 por 900 pixels, brilho acima de oitenta por cento, menos de um por cento de branco puro e bordas laterais com soma de RGB acima de cento e vinte. O gerador `regen-covers-ai.py` tenta até três variantes do Worker FLUX e grava só a que passar no gate. Nenhuma arte ruim entra no repositório, e a regra vale para rework também: se nenhuma variante passar, não grava nada.
+
+## O que muda dali em diante
+
+As páginas HTML do site seguem no-cache: o leitor sempre recebe a versão mais recente do texto. O defeito estava apenas no asset estático. Da regra não há exceção: rework de capa significa arquivo novo, nunca o mesmo nome com conteúdo diferente. Essa mesma lição já havia protegido o acervo quando o watchdog versionou capas geradas fora do git em vez de sobrescrevê-las.
+
+## O próximo passo
+
+Varrer o acervo por capas que foram reescritas no mesmo caminho — `git log` com dois commits sobre um único `.webp` de `/covers/` — e aplicar o renome onde encontrar. Cada URL imutável que encontrar vale um arquivo corrigido.

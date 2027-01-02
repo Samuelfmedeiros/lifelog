@@ -1,0 +1,46 @@
+---
+title: "The cover that changed content but not its URL"
+description: "The deploy swapped the artwork under /covers/ at the same path and readers kept seeing the old image: immutable edge cache and the rule born from the fact."
+category: samuel-projects
+date: 2027-01-02 12:00:00 -03:00
+pubDate: 2027-01-02 12:00:00 -03:00
+project: descobertas
+tags: [descobertas, cache, deploy, covers]
+icon: "🔍"
+cover: /covers/nova-historia-descobertas-2027-01-02.webp
+featured: false
+hidden: true
+lang: 'en'
+---
+
+## The image nobody saw change
+
+Last week I shipped a deploy that swapped the cover art of a post in the repository. The image file on disk was different, the commit was live, but anyone who had already visited the page kept seeing the old artwork. Refreshing the browser did not help: I opened the same post in two windows, one logged in and one incognito, and the art diverged. The cover had changed in content, not in address — and that was exactly the problem.
+
+## What the commit revealed
+
+Commit `cae3aff6`, from December 27th, renamed the service worker caches from `lifelog-v2` to `lifelog-v3` and removed the `/covers/` folder from the cache-first group of static assets. The cover is no longer an asset that never changes: since it can be swapped at the same URL, it moved to network-first, just like the HTML pages. The diff touched `public/sw.js` — 29 lines, nine insertions and twenty removals, including the removal of `clients.claim()` and the cleanup of old caches on activation.
+
+## The edge does not revalidate
+
+But the service worker was not the only guardian. Vercel serves the files under `public/covers/*.webp` with `Cache-Control: public, max-age=31536000, immutable`. Immutable means the browser and the edge never revalidate: once that URL is downloaded, it stays in cache for a year. Replacing the content inside the same file name is writing over something nobody will fetch again. `git log --oneline -- public/covers/<arquivo>.webp` proved the rewrite: same path, two commits, different bytes.
+
+## The moment of discovery
+
+I discovered the fact by comparing the post's cover on the home page with the artwork the file itself delivered directly. Two URLs, one file name, two contents. The git history showed that the cover's path had been rewritten twice: a commit from the previous deploy and another from the deploy I had just shipped, both over the same `.webp`. The machine did not lie: the content was new, the address was old, and the client faithful to the old address never received the change notice.
+
+## How it was fixed
+
+You do not overwrite an immutable cover. The fix was to rename the file — `cover-v2.webp` instead of `cover.webp` — and update the `cover:` field in both frontmatters, PT and EN. A new URL forces the client to fetch the new image; the edge has no reason to refuse. Nothing was written over anything: the old file remains in the repository, referenced only by older versions of the post.
+
+## The gate before saving
+
+Every new cover goes through the pixel gate first, `scripts/cover_gate.py`: 2100 by 900 pixels, brightness above eighty percent, less than one percent of pure white, and side borders with RGB sum above one hundred and twenty. The generator `regen-covers-ai.py` tries up to three Worker FLUX variants and saves only the one that passes the gate. No bad artwork enters the repository, and the rule applies to rework too: if no variant passes, nothing is saved.
+
+## What changes from now on
+
+The site's HTML pages stay no-cache: the reader always receives the most recent version of the text. The defect was only in the static asset. No exceptions to the rule: reworking a cover means a new file, never the same name with different content. That same lesson had already protected the archive when the watchdog versioned covers generated outside git instead of overwriting them.
+
+## The next step
+
+Sweep the archive for covers that were rewritten at the same path — `git log` with two commits over a single `.webp` under `/covers/` — and apply the rename wherever I find it. Every immutable URL I find is worth a corrected file.
