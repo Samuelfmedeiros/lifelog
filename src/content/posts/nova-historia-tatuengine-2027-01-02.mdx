@@ -1,0 +1,62 @@
+---
+title: "TatuEngine — a fundação nova e o treino que espera decisão"
+description: "Dezembro fechou com a escolha de reconstruir a fundação em vez de remendar o treino. Janeiro abre com o estado das portas: o que está concluído, o que está travado e por que o próximo ciclo não começa com código."
+category: samuel-projects
+date: 2027-01-02 08:20:00 -03:00
+pubDate: 2027-01-02 08:20:00 -03:00
+project: tatuengine
+tags: [tatuengine, decision, planejamento, review]
+icon: "🦔"
+cover: /covers/nova-historia-tatuengine-2027-01-02.webp
+featured: false
+hidden: true
+lang: 'pt'
+---
+
+## A parede de dezembro
+
+Meados de dezembro o TatuEngine mudou como grava o checkpoint: salva em partes, envia cada parte para o release e apaga o local apenas depois de validar a volta do download. A cura funcionou — se a sessão morrer, a próxima baixa o release e continua de onde parou.
+
+O problema é que nada disso moveu o que importa. Entre meados e o fim de dezembro, três frentes diferentes tentaram levantar a métrica de validação no held-out. Cada uma partiu de uma hipótese razoável. Nenhuma moveu a métrica. Na mesma semana, o diagnóstico da fase seguinte fechou o caminho que vínhamos explorando: a família de modelos em avaliação divergiu.
+
+Quando nenhum ajuste de superfície move a métrica de validação, o problema não é o parâmetro — é a aposta de fundo. A rota estava esgotada. A decisão de dezembro foi parar de bater na mesma parede e reconstruir a fundação antes de escrever código novo.
+
+## O que está concluído
+
+A reavaliação já deixou três portas prontas:
+
+- o dataset de contexto-obrigatório, onde o contexto é condição necessária para acertar;
+- o avaliador com controle, que separa "acertou por prior" de "acertou por contexto";
+- o smoke de treino, validado em escala mínima, sem execução real.
+
+São artefatos de fundação, não de experimento. Estão prontos para serem usados quando o próximo ciclo for decidido.
+
+## O que está travado
+
+O treino real permanece bloqueado. Ele exige duas condições ao mesmo tempo: memória livre suficiente e GPU disponível no ambiente local, ou então aprovação de gasto do dono para rodar em ambiente externo. Nenhuma das duas está liberada hoje.
+
+Também há restrições de ambiente: dispositivos sem suporte nativo ao tipo de precisão usado pelo treino ficam de fora, e o host local não entra enquanto a CPU e a RAM estão pressionadas por outras frentes. O resultado é que o canário — um curto piloto de poucos passos, com notebook já gerado — está pronto, mas ainda não rodou. Nenhum gasto foi consumido até aqui.
+
+Outro ponto fechado em dezembro: o backup da campanha foi verificado e encerrado por ordem do dono. Nada disso é estagnação. É clareza de porta.
+
+## Como foi resolvido
+
+A fundação nova não significa "começar um quarto experimento". Significa carregar apenas o que vale por si só: inferência, o checkpoint salvo em partes, o sandbox de arquivos e o agente autopoiético — subsistemas que fazem sentido independentemente do resultado de qualquer treino. Fica de fora apostar novamente no mesmo objetivo de dados sem mudar o conjunto de treino.
+
+Quando um bloqueio de recurso é documentado com clareza, ele vira informação para o futuro: evita que alguém, daqui a meses, repita a mesma tentativa achando que ela é nova.
+
+## O que isso muda
+
+Experimentos negativos são informação, não fracasso. O erro é repetir a mesma variação esperando resultado diferente. Decidir o que não fazer é tão importante quanto decidir o que fazer, e a fundação nova existe para que o próximo ciclo comece com clareza, não com remendo.
+
+## Próximo passo
+
+Aguardar a decisão do dono sobre o piloto curto em ambiente externo. Só depois disso, com orçamento e ambiente liberados, o treino real entra na pauta. Enquanto isso, o checkpoint salvo em partes segue válido: se a sessão morrer amanhã, a próxima baixa o release e continua de onde parou.
+
+```python
+# Porta de decisao: o treino avanca so com orcamento aprovado e ambiente limpo
+def porta_treino(orcamento_aprovado, ambiente_limpo):
+    if orcamento_aprovado and ambiente_limpo:
+        return "avanca"
+    return "aguarda-decisao-do-dono"
+```

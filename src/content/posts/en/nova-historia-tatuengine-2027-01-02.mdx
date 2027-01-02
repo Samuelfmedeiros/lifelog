@@ -1,0 +1,62 @@
+---
+title: "TatuEngine — the new foundation and the training awaiting decision"
+description: "December closed with the choice to rebuild the foundation instead of patching the training. January opens with the state of the gates: what is done, what is blocked, and why the next cycle does not start with code."
+category: samuel-projects
+date: 2027-01-02 08:20:00 -03:00
+pubDate: 2027-01-02 08:20:00 -03:00
+project: tatuengine
+tags: [tatuengine, decision, planejamento, review]
+icon: "🦔"
+cover: /covers/nova-historia-tatuengine-2027-01-02.webp
+featured: false
+hidden: true
+lang: 'en'
+---
+
+## December's wall
+
+In mid-December, TatuEngine changed how it saves checkpoints: it writes in parts, uploads each part to the release, and deletes the local copy only after validating the round-trip download. The fix worked — if the session dies, the next one downloads the release and resumes from where it left off.
+
+The problem is that none of it moved what matters. Between mid-December and the end of the month, three different fronts tried to lift the held-out validation metric. Each started from a reasonable hypothesis. None moved the metric. In the same week, the diagnosis of the following phase closed the path we were exploring: the family of models under evaluation diverged.
+
+When no surface-level adjustment moves the validation metric, the problem is not the parameter — it is the underlying bet. The route was exhausted. December's decision was to stop hitting the same wall and rebuild the foundation before writing new code.
+
+## What is done
+
+The reappraisal already left three gates ready:
+
+- the context-mandatory dataset, where context is a necessary condition to get it right;
+- the controlled evaluator, which separates "got it from the prior" from "got it from context";
+- the training smoke test, validated at minimal scale, with no real run.
+
+These are foundation artifacts, not experiment artifacts. They are ready to be used when the next cycle is decided.
+
+## What is blocked
+
+Real training remains blocked. It requires two conditions at once: enough free memory and a GPU available in the local environment, or else the owner's spending approval to run in an external environment. Neither is released today.
+
+There are also environment constraints: devices without native support for the training precision are out, and the local host stays out while CPU and RAM are pressured by other fronts. The result is that the canary — a short pilot of a few steps, with the notebook already generated — is ready but has not run yet. No spending has been consumed so far.
+
+Another point closed in December: the campaign backup was verified and shut down by the owner's order. None of this is stagnation. It is gate clarity.
+
+## How it was resolved
+
+The new foundation does not mean "starting a fourth experiment". It means carrying only what stands on its own: inference, the checkpoint saved in parts, the file sandbox, and the autopoietic agent — subsystems that make sense independently of the result of any training. Left out is betting again on the same training objective without changing the training set.
+
+When a resource block is documented with clarity, it becomes information for the future: it prevents someone, months from now, from repeating the same attempt thinking it is new.
+
+## What this changes
+
+Negative experiments are information, not failure. The mistake is repeating the same variation expecting a different result. Deciding what not to do is as important as deciding what to do, and the new foundation exists so that the next cycle starts with clarity, not with a patch.
+
+## Next step
+
+Wait for the owner's decision on the short pilot in the external environment. Only then, with budget and environment released, does real training enter the agenda. Meanwhile, the checkpoint saved in parts remains valid: if the session dies tomorrow, the next one downloads the release and continues from where it left off.
+
+```python
+# Decision gate: training advances only with approved budget and clean environment
+def training_gate(budget_approved, clean_environment):
+    if budget_approved and clean_environment:
+        return "advance"
+    return "awaiting-owner-decision"
+```
